@@ -1,0 +1,25 @@
+# Documentation
+
+> **Status:** Preliminary / under design  |  **As of:** November 20, 2026  |  **Document type:** Living document — this file will change as we learn, test, and design the project.
+
+This directory captures **what is observed**, **what is proposed**, **what is decided**, and **how to operate the system**. It must not turn brainstorming into unverified claims.
+
+## Planned documents
+
+- `ARCHITECTURE.md` — current system diagram and proposed future state, explicitly separated.
+- `PROJECT_SCOPE.md` — MVP scope, exclusions, responsibilities and success criteria.
+- `SYSTEM_INVENTORY.md` — devices, OS, GPUs, storage, services and owners; source evidence required.
+- `DECISIONS.md` — dated architecture decision records, rationale, alternatives and approvers.
+- `ROADMAP.md` — staged delivery targets and decision gates.
+- `SETUP.md` — safe, reproducible workstation and service setup steps.
+- `CHANGELOG.md` — significant approved changes.
+- `architecture/` — agent responsibilities, communications, data flows and network design.
+- `runbooks/` — backup/recovery, deployment and incident response procedures.
+
+## Documentation standard
+
+Include status, last verified date, author, affected components and evidence links where available. For architecture notes, label each statement as **Existing / Proposed / Unknown**. Make operational commands copyable and review changes through Git.
+
+## Next action
+
+Map the real proof-of-concept systems before finalizing the target stack. Decisions about Next.js, FastAPI, PostgreSQL and orchestration tools are provisional.
