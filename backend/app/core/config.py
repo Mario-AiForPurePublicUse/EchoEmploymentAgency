@@ -1,4 +1,4 @@
-"""Paths and fixed settings. Everything runs on this machine only."""
+"""Paths and fixed settings. Everything here works the same on macOS and Windows."""
 import os
 from pathlib import Path
 
@@ -8,8 +8,11 @@ DB_PATH = Path(os.environ.get("ECHO_DB") or DATA_DIR / "echo.sqlite3")
 FRONTEND_DIR = ROOT / "frontend"
 CHANGELOG_PATH = ROOT / "docs" / "changelog.json"
 
-ME = "krish"            # the one person using the interface. There is no sign-in yet.
+SCHEMA_VERSION = 2      # raised whenever the tables change in a way an older database cannot follow
 MANAGER = "claude-krish"
-BOARD = "board"         # id of the Board Room channel
-TICKET_PREFIX = "EEA"
-MAX_GROUP = 10          # people and agents in one group chat, counting Krish
+OWNER = "krish"
+
+
+def sample_content() -> bool:
+    """A new database starts with a little sample content unless ECHO_SAMPLE=0."""
+    return os.environ.get("ECHO_SAMPLE", "1") != "0"

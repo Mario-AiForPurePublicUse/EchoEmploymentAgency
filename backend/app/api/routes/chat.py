@@ -1,52 +1,44 @@
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends, Request
 
-from app.core import config
+from app import intelligence
+from app.api.deps import current_user, idempotency_key
+from app.core import idempotency
 from app.db.session import connect
-from app.schemas.chat import GroupIn, MembersChange, MessageIn
+from app.schemas.chat import MessageIn
 from app.services import chat_service
 
 router = APIRouter()
 
 
 @router.get("/channels")
-def channels():
+def channels(user: dict = Depends(current_user)):
     with connect() as con:
-        return {"items": chat_service.list_channels(con)}
-
-
-@router.post("/channels", status_code=201)
-def new_group(body: GroupIn):
-    with connect() as con:
-        return chat_service.create_group(con, body.name, body.purpose, body.members)
+        return {"items": chat_service.list_channels(con, user["person_id"])}
 
 
 @router.get("/channels/{cid}")
-def channel(cid: str):
+def channel(cid: str, user: dict = Depends(current_user)):
     with connect() as con:
-        return {**chat_service.get_channel(con, cid), "people": chat_service.members_detail(con, cid), "max": config.MAX_GROUP}
-
-
-@router.post("/channels/{cid}/members")
-def members(cid: str, body: MembersChange):
-    with connect() as con:
-        chat_service.change_members(con, cid, body.add, body.remove)
-        return {**chat_service.get_channel(con, cid), "people": chat_service.members_detail(con, cid), "max": config.MAX_GROUP}
-
-
-@router.post("/channels/{cid}/archive")
-def archive(cid: str):
-    with connect() as con:
-        return chat_service.archive(con, cid)
+        return chat_service.get_channel(con, cid, user["person_id"])
 
 
 @router.get("/channels/{cid}/messages")
-def messages(cid: str, after: int = 0, limit: int = 300):
-    """Messages after the given message number, or the latest ones when none is given."""
+def messages(cid: str, after: int = 0, before: int = 0, limit: int = 100, user: dict = Depends(current_user)):
+    """The newest messages, or the ones after `after` (new arrivals), or the ones before `before` (earlier history)."""
     with connect() as con:
-        return {"items": chat_service.messages(con, cid, after, max(1, min(limit, 500)))}
+        return chat_service.messages(con, cid, user["person_id"], after, before, max(1, min(limit, 200)))
 
 
 @router.post("/channels/{cid}/messages", status_code=201)
-def post_message(cid: str, body: MessageIn):
+def post_message(cid: str, body: MessageIn, request: Request, user: dict = Depends(current_user)):
+    me = user["person_id"]
     with connect() as con:
-        return chat_service.post(con, cid, config.ME, body.text)
+        chat_service.get_channel(con, cid, me)         # you must be allowed to open it before you write in it
+
+        def send() -> dict:
+            message = chat_service.post(con, cid, me, body.text)
+            backend = intelligence.get_backend()
+            backend.on_message(con, cid, message)
+            return {**message, "delivery": backend.status()}
+
+        return idempotency.run_once(con, idempotency_key(request), f"message:{cid}", send)

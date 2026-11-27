@@ -6,6 +6,7 @@ export const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ENT[c]);
 
 const when = iso => new Date(iso);
 export const clock = iso => when(iso).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+export const dateTime = iso => when(iso).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 
 export function dayLabel(iso) {
   const d = when(iso), today = new Date(), yest = new Date(Date.now() - 864e5);
@@ -24,19 +25,14 @@ export function ago(iso) {
   return when(iso).toLocaleDateString([], { month: "short", day: "numeric" });
 }
 
+/* A new request ID. Sending the same one twice runs the action once. getRandomValues works on plain http (a Tailscale address), crypto.randomUUID does not. */
+export const newKey = () => [...crypto.getRandomValues(new Uint8Array(16))].map(b => b.toString(16).padStart(2, "0")).join("");
+
+/* Tell the rest of the page that tasks, approvals or people changed, so counts update at once. */
+export const notifyChange = () => window.dispatchEvent(new Event("echo:changed"));
+
 /* Shown at once while a screen gets its content. Says nothing, so there is no word to read twice. */
 export const skeleton = () => `<div class="skel" role="status" aria-label="Opening"><i></i><i></i><i></i></div>`;
-
-export const nfmt = n => Number(n || 0).toLocaleString();
-export function compact(n) {
-  n = Number(n || 0);
-  if (n >= 1e6) return (n / 1e6).toFixed(n >= 1e7 ? 0 : 1) + "M";
-  if (n >= 1e3) return (n / 1e3).toFixed(n >= 1e4 ? 0 : 1) + "k";
-  return String(n);
-}
-
-/* Tell the rest of the page that tickets or decisions changed, so the badge and tab title update at once. */
-export const notifyChange = () => window.dispatchEvent(new Event("echo:changed"));
 
 let toastTimer;
 export function toast(message, ms = 4500) {

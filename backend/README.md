@@ -1,28 +1,42 @@
 # Backend
 
-FastAPI on SQLite. It serves the interface and the API behind it, on 127.0.0.1 only, with no sign-in yet.
+FastAPI on SQLite. It serves the interface and the API behind it. Every `/api` call except sign-in and the health check needs a signed-in session.
 
 ```
-app/main.py              starts the app, turns errors into readable answers, serves frontend/
-app/api/routes/          one file per area: agents, models, chat, tasks, usage, changelog, health
-app/services/            the rules: chat_service, task_service, agent_service, usage_service
+app/main.py              starts the app, sign-in gate, plain-English error answers, serves frontend/
+app/cli.py               accounts, set-password, has-passwords (used by scripts/echo.py)
+app/api/deps.py          who is signed in, what a route requires, the Idempotency-Key
+app/api/routes/          one file per area: session, people, chat, tasks, approvals, memory, home, models, changelog, health
+app/services/            the rules: account, org, chat, task, approval, memory, activity, home, model
+app/intelligence/        where a model connects to Claude Krish (placeholder: NotConnected)
 app/schemas/             what each request may contain
-app/db/models.py         the tables
-app/db/seed.py           sample content for a fresh database
-app/db/session.py        the connection, and first-start setup
-app/core/                paths and settings, the current user, errors
+app/db/models.py         the tables and the triggers that keep the logs append-only
+app/db/seed.py           Krish, Claude Krish, and sample content for a fresh database
+app/db/session.py        the connection, first-start setup, schema version check
+app/core/                settings, auth, policy (roles, ranks, task states, sensitive actions), errors, idempotency
 ```
 
-The database is `data/echo.sqlite3` and is created on first start. Set `ECHO_DB` to use another file.
+The database is `data/echo.sqlite3` and is created on first start. `ECHO_DB` uses another file; `ECHO_SAMPLE=0` leaves a new database without sample content.
 
 ## Rules the API enforces
 
-- A ticket's reviewer is never its owner, and both are agents.
-- A ticket cannot be blocked without a reason.
-- Krish answers a ticket that is waiting for him; the answer also goes to Claude Krish in the Board Room.
-- A group chat has between 2 and 10 members, counting Krish, and an archived one is read-only.
+- Only an account with a password and a live session gets in. Five wrong tries in 60 seconds slow further tries.
+- A task's reviewer is never its owner. It is completed only after review. It cannot be blocked without a reason.
+- Private and shared conversations and memories are kept apart in the services.
+- An approval is decided once, and an approved action can be carried out once, and only for the action approved.
+- The activity log and the decision log cannot be changed or removed.
+- A request repeated with the same `Idempotency-Key` runs once; the same key for a different request is refused.
 - A change of models is saved completely or not at all, and a model in use cannot be removed.
 
-## Routes
+The routes are listed in [../docs/ARCHITECTURE.md](../docs/ARCHITECTURE.md).
 
-`GET /api/people` · `GET /api/channels` · `POST /api/channels` · `GET|POST /api/channels/{id}/messages` · `POST /api/channels/{id}/members` · `POST /api/channels/{id}/archive` · `GET|POST /api/tickets` · `GET|PATCH /api/tickets/{id}` · `POST /api/tickets/{id}/comments` · `POST /api/tickets/{id}/decision` · `GET /api/board/table` · `GET|POST /api/models` · `DELETE /api/models/{id}` · `PUT /api/agents/models` · `GET /api/usage` · `GET /api/changelog` · `GET /api/health`
+## Run and test
+
+From the repository root:
+
+```bash
+scripts/start.sh                                              # Windows: scripts\start.cmd
+.venv/bin/python -m unittest discover -s tests/integration    # Windows: .venv\Scripts\python.exe
+```
+
+To run the server directly: `.venv/bin/uvicorn app.main:app --app-dir backend`.

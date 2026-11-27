@@ -1,0 +1,34 @@
+"""The activity log and the decision log. Both can only be added to: the database refuses to change or remove a row."""
+import sqlite3
+
+from app.core.util import now
+
+
+def record(con: sqlite3.Connection, actor_id: str, kind: str, subject_type: str, subject_id, text: str, at: str | None = None) -> None:
+    """Add one line to the activity log: who did what, to what, in plain words."""
+    con.execute("INSERT INTO activity_log(at,actor_id,kind,subject_type,subject_id,text) VALUES(?,?,?,?,?,?)",
+                (at or now(), actor_id, kind, subject_type, str(subject_id), text))
+
+
+def record_decision(con: sqlite3.Connection, decided_by: str, kind: str, subject_type: str, subject_id, decision: str, note: str = "",
+                    at: str | None = None) -> None:
+    """Add one line to the decision log: who decided what about what, and why."""
+    con.execute("INSERT INTO decision_log(at,decided_by,kind,subject_type,subject_id,decision,note) VALUES(?,?,?,?,?,?,?)",
+                (at or now(), decided_by, kind, subject_type, str(subject_id), decision, note))
+
+
+def recent(con: sqlite3.Connection, limit: int = 15, before: int = 0, leave_out: tuple[str, ...] = ()) -> list[dict]:
+    """The newest activity first. `before` is the id of the last line already seen; `leave_out` names subject types to skip."""
+    marks = ",".join("?" for _ in leave_out) or "''"
+    rows = con.execute(f"SELECT * FROM activity_log WHERE (? = 0 OR id < ?) AND subject_type NOT IN ({marks}) ORDER BY id DESC LIMIT ?",
+                       (before, before, *leave_out, limit))
+    return [dict(r) for r in rows]
+
+
+def for_subject(con: sqlite3.Connection, subject_type: str, subject_id) -> list[dict]:
+    rows = con.execute("SELECT * FROM activity_log WHERE subject_type=? AND subject_id=? ORDER BY id", (subject_type, str(subject_id)))
+    return [dict(r) for r in rows]
+
+
+def decisions(con: sqlite3.Connection, limit: int = 50) -> list[dict]:
+    return [dict(r) for r in con.execute("SELECT * FROM decision_log ORDER BY id DESC LIMIT ?", (limit,))]

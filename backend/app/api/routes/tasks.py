@@ -1,51 +1,39 @@
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends, Request
 
-from app.core import config
+from app.api.deps import current_user, idempotency_key
+from app.core import idempotency
 from app.db.session import connect
-from app.schemas.task import CommentIn, DecisionIn, TicketIn, TicketPatch
+from app.schemas.task import CommentIn, TaskIn, TaskPatch
 from app.services import task_service
 
 router = APIRouter()
 
 
-@router.get("/tickets")
-def tickets():
+@router.get("/tasks")
+def tasks():
     with connect() as con:
-        return {"items": task_service.list_tickets(con)}
+        return {"items": task_service.list_tasks(con)}
 
 
-@router.post("/tickets", status_code=201)
-def new_ticket(body: TicketIn):
+@router.post("/tasks", status_code=201)
+def new_task(body: TaskIn, request: Request, user: dict = Depends(current_user)):
     with connect() as con:
-        return task_service.create_ticket(con, body, config.ME)
+        return idempotency.run_once(con, idempotency_key(request), "create_task", lambda: task_service.create_task(con, body, user["person_id"]))
 
 
-@router.get("/tickets/{tid}")
-def ticket(tid: int):
+@router.get("/tasks/{tid}")
+def task(tid: int):
     with connect() as con:
-        return task_service.get_ticket(con, tid)
+        return task_service.get_task(con, tid)
 
 
-@router.patch("/tickets/{tid}")
-def change_ticket(tid: int, body: TicketPatch):
+@router.patch("/tasks/{tid}")
+def change_task(tid: int, body: TaskPatch, user: dict = Depends(current_user)):
     with connect() as con:
-        return task_service.update_ticket(con, tid, body, config.ME)
+        return task_service.update_task(con, tid, body, user["person_id"])
 
 
-@router.post("/tickets/{tid}/comments", status_code=201)
-def comment(tid: int, body: CommentIn):
+@router.post("/tasks/{tid}/comments", status_code=201)
+def comment(tid: int, body: CommentIn, request: Request, user: dict = Depends(current_user)):
     with connect() as con:
-        return task_service.comment(con, tid, config.ME, body.text)
-
-
-@router.post("/tickets/{tid}/decision")
-def decision(tid: int, body: DecisionIn):
-    with connect() as con:
-        return task_service.decide(con, tid, body.decision, body.note, config.ME)
-
-
-@router.get("/board/table")
-def table():
-    """What is on the table in the Board Room: decisions for Krish, blocked work, work in progress, what is next."""
-    with connect() as con:
-        return task_service.table(con)
+        return idempotency.run_once(con, idempotency_key(request), f"comment:{tid}", lambda: task_service.comment(con, tid, user["person_id"], body.text))

@@ -7,6 +7,7 @@ router = APIRouter()
 
 @router.get("/health")
 def health():
+    """Open to everyone, so it says nothing but whether the server and its database are working."""
     with connect() as con:
-        people = con.execute("SELECT COUNT(*) FROM people").fetchone()[0]
-    return {"ok": True, "people": people}
+        con.execute("SELECT 1 FROM people LIMIT 1").fetchone()
+    return {"ok": True}

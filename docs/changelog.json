@@ -1,6 +1,27 @@
 {
   "entries": [
     {
+      "version": "2.0.0",
+      "date": "2026-11-27",
+      "title": "An organization of two, with approvals, memory and logs",
+      "items": [
+        "Five tabs: Home, The Board Room, Tasks, Organization and Settings.",
+        "Krish is the only person and the administrator. Claude Krish is the one AI project manager and reports to Krish. Nobody else is in the organization.",
+        "Sign in and out with your own password. Sessions are kept on the server, so you can see them, end one, or end all the others, and change your password.",
+        "Home shows what needs you (approvals, work to review, blocked work), how work stands, and what just happened.",
+        "The Board Room is a private conversation that keeps every message, with earlier ones a click away.",
+        "Tasks have unique IDs (TSK-0001), a path from Requested to Completed with a review before completion, sub tasks and a full history.",
+        "The Organization chart is drawn top-down from each person's reporting line, and every profile can be opened from any picture or name. You can change a picture, job title, rank, status and responsibilities.",
+        "Claude Krish has a persistent memory you can add to and clear. Private memory stays private.",
+        "Requests for approval can be approved or declined once, and an approved action can be carried out only once.",
+        "An activity log and a decision log that can only be added to.",
+        "Sending the same request twice runs it once.",
+        "Runs on macOS and Windows, and can listen on the Tailscale network only (it will not start on a shared address without a password).",
+        "Removed to match the new organization: the four sample subagents, group chats, the Chat Room, and the sample-only Usage charts. Choosing Claude Krish's model and the Help text with the update log now live in Settings.",
+        "Not connected yet: no model answers for Claude Krish, memories are added by hand, and the sample content is a placeholder."
+      ]
+    },
+    {
       "version": "1.0.0",
       "date": "2026-11-27",
       "title": "First version of the interface",
