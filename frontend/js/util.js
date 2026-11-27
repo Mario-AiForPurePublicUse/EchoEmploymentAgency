@@ -43,8 +43,28 @@ export function toast(message, ms = 4500) {
   toastTimer = setTimeout(() => el.classList.remove("on"), ms);
 }
 
+/* Play a screen's entrance animation once. The screens redraw themselves every few seconds, and that must not replay it. */
+export function enter(el, ms = 1300) {
+  el.classList.add("enter");
+  setTimeout(() => el.classList.remove("enter"), ms);
+}
+
 /* localStorage can be blocked; the page must work without it. */
 export const store = {
   get(key, fallback = null) { try { const v = localStorage.getItem("eea." + key); return v === null ? fallback : v; } catch (_) { return fallback; } },
   set(key, value) { try { localStorage.setItem("eea." + key, value); } catch (_) { /* ignore */ } },
 };
+
+/* Appearance: Light, Dark, or follow the system. Light is the base look; dark applies when it is chosen or when the system asks for it.
+   index.html applies the saved choice before the first paint, so the page never flashes the wrong colours. */
+export const APPEARANCES = [["system", "System"], ["light", "Light"], ["dark", "Dark"]];
+export const appearance = () => { const v = store.get("appearance", "system"); return APPEARANCES.some(([k]) => k === v) ? v : "system"; };
+export function applyAppearance(value = appearance()) {
+  const root = document.documentElement;
+  if (value === "light" || value === "dark") root.dataset.theme = value; else delete root.dataset.theme;
+}
+export function setAppearance(value) {
+  store.set("appearance", value);
+  applyAppearance(value);
+  window.dispatchEvent(new Event("echo:appearance"));
+}

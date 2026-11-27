@@ -208,11 +208,12 @@ class Upgrading(unittest.TestCase):
         self.assertIn("earlier version", str(stopped.exception))
         self.assertIn("Delete that file and start again", str(stopped.exception))
 
-    def test_a_new_database_has_only_krish_and_claude_krish(self):
+    def test_a_new_database_has_krish_claude_krish_and_the_unlinked_ainanban(self):
         with fresh_database(sample=False):
             with connect() as con:
-                self.assertEqual([r[0] for r in con.execute("SELECT id FROM people ORDER BY id")], ["claude-krish", "krish"])
+                self.assertEqual([r[0] for r in con.execute("SELECT id FROM people ORDER BY id")], ["ainanban", "claude-krish", "krish"])
                 self.assertEqual([r[0] for r in con.execute("SELECT login FROM users")], ["krish"])
+                self.assertEqual(tuple(con.execute("SELECT id,status,owner_id FROM assistants").fetchone()), ("ainanban", "unlinked", "krish"))
 
 
 if __name__ == "__main__":

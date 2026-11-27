@@ -22,7 +22,7 @@ export const can = capability => !!S.user?.can.includes(capability);
 export const person = id => S.byId.get(id);
 export const nameOf = id => (id === S.me ? "You" : person(id)?.name ?? id);
 export const fullName = id => person(id)?.name ?? id;
-export const agentList = () => S.people.filter(p => p.kind === "agent");
+export const agentList = () => S.people.filter(p => p.kind === "agent" && p.origin !== "external");
 
 function initials(name) {
   const words = String(name).trim().split(/\s+/);

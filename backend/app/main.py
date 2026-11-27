@@ -17,9 +17,10 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from app.api.routes import approvals, changelog, chat, health, home, memory, models, people, session, tasks
+from app.api.routes import announcements, approvals, assistants, autopilot, calls, changelog, ext_v1, meetings, chat, health, home, memory, models, people, session, support, tasks, usage
 from app.core import auth, config
-from app.core.errors import Conflict, Forbidden, Invalid, NotFound
+from app.core import policy
+from app.core.errors import Conflict, ExtError, Forbidden, Invalid, NotFound
 from app.db.session import connect, init_db
 
 # Windows takes file types from its registry, where .js is sometimes plain text. A browser refuses to run a
@@ -31,16 +32,28 @@ for _suffix, _type in ((".js", "text/javascript"), (".css", "text/css"), (".json
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     init_db()
+    with connect() as con:                       # expired transcripts go at start-up too, whether or not the worker is on
+        from app.services import meeting_service
+        meeting_service.purge_expired(con)
+    worker = None
+    if config.worker_enabled():
+        from app.background import Worker
+        worker = Worker()
+        worker.start()
     yield
+    if worker:
+        worker.stop()
 
 
 app = FastAPI(title="Echo Employment Agency", lifespan=lifespan)
 
-for module in (health, session, people, chat, tasks, approvals, memory, home, models, changelog):
+for module in (health, session, people, chat, calls, announcements, autopilot, usage, assistants, support, meetings, tasks, approvals, memory, home, models, changelog):
     app.include_router(module.router, prefix="/api")
+app.include_router(ext_v1.router, prefix="/api")          # the AiNanban API has its own token authentication and its own error envelope
 
 # What anyone may ask for without signing in: the sign-in itself, and whether the server is up.
 OPEN_PATHS = ("/api/session", "/api/login", "/api/logout", "/api/health")
+EXT_PREFIX = "/api/ext/v1/"        # the assistant API: bearer tokens, not the browser cookie
 
 
 def _answer(status: int, message: str) -> JSONResponse:
@@ -67,9 +80,31 @@ async def _forbidden(_request: Request, exc: Forbidden):
     return _answer(403, str(exc))
 
 
+def _ext_answer(status: int, code: str, message: str, **extra) -> JSONResponse:
+    return JSONResponse({"ok": False, "error": {"code": code, "message": message, **extra}, "protocol_version": policy.PROTOCOL_VERSION}, status_code=status)
+
+
+@app.exception_handler(ExtError)
+async def _ext_error(_request: Request, exc: ExtError):
+    return _ext_answer(exc.status, exc.code, str(exc), **exc.extra)
+
+
+@app.exception_handler(OverflowError)
+async def _too_big(request: Request, _exc: OverflowError):
+    """A number too large for the database can match nothing, so it is answered as one: not found."""
+    if request.url.path.startswith(EXT_PREFIX):
+        return _ext_answer(404, "not_found", "There is nothing with that number.")
+    return _answer(404, "There is nothing with that number.")
+
+
 @app.exception_handler(RequestValidationError)
-async def _bad_request(_request: Request, exc: RequestValidationError):
+async def _bad_request(request: Request, exc: RequestValidationError):
     first = exc.errors()[0]
+    if first["type"] == "json_invalid":
+        message = "The request body is not valid JSON."
+        return _ext_answer(422, "invalid_request", message) if request.url.path.startswith(EXT_PREFIX) else _answer(422, message)
+    if request.url.path.startswith(EXT_PREFIX):
+        return _ext_answer(422, "invalid_request", f"{str(first['loc'][-1]).replace('_', ' ').capitalize()}: {first['msg']}")
     field = str(first["loc"][-1]).replace("_", " ").capitalize()
     kind, limit = first["type"], (first.get("ctx") or {}).get("max_length")
     if kind == "string_pattern_mismatch":
@@ -93,7 +128,7 @@ async def sign_in_gate(request: Request, call_next):
     The page and its scripts are only the shell, so they are open. Everything they show comes through the API."""
     path = request.url.path
     request.state.user = None
-    if path.startswith("/api/"):
+    if path.startswith("/api/") and not path.startswith(EXT_PREFIX):
         with connect() as con:
             request.state.user = auth.user_for_token(con, request.cookies.get(auth.COOKIE))
         if request.state.user is None and path not in OPEN_PATHS:

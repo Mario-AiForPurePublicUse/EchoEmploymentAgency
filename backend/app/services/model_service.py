@@ -1,13 +1,23 @@
 """The models an agent can run on, and which one each agent uses (its "brain")."""
 import sqlite3
 
+from app.core import policy
 from app.core.errors import Conflict, Invalid, NotFound
 from app.services import activity_service
 
 
 def list_models(con: sqlite3.Connection) -> list[dict]:
     rows = con.execute("SELECT m.*, (SELECT COUNT(*) FROM people p WHERE p.model_id = m.id) AS agents FROM models m ORDER BY m.provider, m.label")
-    return [dict(r) for r in rows]
+    return [{**dict(r), "selectable": r["provider"] in policy.SELECTABLE_PROVIDERS} for r in rows]
+
+
+def check_selectable(con: sqlite3.Connection, model_id: str) -> None:
+    """A model must be in the list and from a provider that can be chosen for an agent."""
+    row = con.execute("SELECT label, provider FROM models WHERE id=?", (model_id,)).fetchone()
+    if row is None:
+        raise Invalid(f"{model_id} is not in the model list. Add it first.")
+    if row["provider"] not in policy.SELECTABLE_PROVIDERS:
+        raise Invalid(f"{row['label']} cannot be chosen yet. For now only Claude models can be given to an agent; local models on the NAS will be added later.")
 
 
 def add_model(con: sqlite3.Connection, model_id: str, label: str, provider: str, note: str, actor: str) -> dict:
@@ -36,8 +46,7 @@ def assign_models(con: sqlite3.Connection, assignments: dict[str, str], actor: s
             raise NotFound(f"There is no agent called {agent_id}.")
         if p["kind"] != "agent":
             raise Invalid(f"{p['name']} is a person, not an AI agent, so there is no model to set.")
-        if con.execute("SELECT 1 FROM models WHERE id=?", (model_id,)).fetchone() is None:
-            raise Invalid(f"{model_id} is not in the model list. Add it first.")
+        check_selectable(con, model_id)
     for agent_id, model_id in assignments.items():
         before = con.execute("SELECT name, model_id FROM people WHERE id=?", (agent_id,)).fetchone()
         if before["model_id"] != model_id:

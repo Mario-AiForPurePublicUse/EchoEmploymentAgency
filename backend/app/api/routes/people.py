@@ -1,16 +1,17 @@
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 
 from app import intelligence
-from app.api.deps import current_user, requires
-from app.core import config, policy
+from app.api.deps import current_user, idempotency_key, requires
+from app.core import config, idempotency, policy
 from app.core.util import board_id
 from app.db.session import connect
-from app.schemas.people import PictureIn, ProfilePatch
-from app.services import account_service, org_service
+from app.schemas.people import AgentIn, PictureIn, ProfilePatch, PromotionIn
+from app.services import account_service, announcement_service, onboarding_service, org_service
 
 router = APIRouter()
 
-ORGANIZATION = "Only the administrator can change profiles."
+ORGANIZATION = "Only the administrator can change profiles or add agents."
+PROMOTE = "Only an administrator or a super user can promote people."
 
 
 @router.get("/people")
@@ -19,7 +20,22 @@ def people(user: dict = Depends(current_user)):
     with connect() as con:
         return {"items": org_service.list_people(con), "manager": config.MANAGER, "me": user["person_id"], "board": board_id(user["person_id"]),
                 "user": account_service.payload(con, user),
-                "vocabulary": {"ranks": list(policy.RANKS), "presence": policy.PRESENCE, "sensitive_actions": policy.SENSITIVE_ACTIONS}}
+                "vocabulary": policy.vocabulary()}
+
+
+@router.post("/people", status_code=201, dependencies=[Depends(requires("organization", ORGANIZATION))])
+def add_agent(body: AgentIn, request: Request, user: dict = Depends(current_user)):
+    """Add an AI agent. It is onboarded straight away; sending the same request twice adds one."""
+    with connect() as con:
+        return idempotency.run_once(con, idempotency_key(request), "agent:add", lambda: onboarding_service.add_agent(
+            con, user["person_id"], name=body.name, job_title=body.job_title, rank=body.rank, reports_to=body.reports_to, model_id=body.model_id, summary=body.summary))
+
+
+@router.post("/people/{pid}/promote", status_code=201, dependencies=[Depends(requires("promote", PROMOTE))])
+def promote(pid: str, body: PromotionIn, request: Request, user: dict = Depends(current_user)):
+    """Move someone up a level and announce it on the announcement board."""
+    with connect() as con:
+        return idempotency.run_once(con, idempotency_key(request), f"promote:{pid}", lambda: announcement_service.promote(con, pid, body.to_rank, body.note, user["person_id"]))
 
 
 @router.get("/people/{pid}")

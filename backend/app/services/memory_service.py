@@ -27,14 +27,15 @@ def list_memory(con: sqlite3.Connection, owner_id: str, me: str) -> list[dict]:
     return [dict(r) for r in rows if _readable(con, r, me)]
 
 
-def add(con: sqlite3.Connection, owner_id: str, scope: str, kind: str, text: str, by: str, source: str = "", at: str | None = None) -> dict:
+def add(con: sqlite3.Connection, owner_id: str, scope: str, kind: str, text: str, by: str, source: str = "", at: str | None = None, quiet: bool = False) -> dict:
     if scope not in SCOPES or kind not in KINDS:
         raise Invalid("Choose a type and whether it is private or shared.")
     if con.execute("SELECT 1 FROM people WHERE id=?", (owner_id,)).fetchone() is None:
         raise NotFound(f"There is no one called {owner_id}.")
     cur = con.execute("INSERT INTO memory(owner_id,scope,kind,text,source,created_by,created_at) VALUES(?,?,?,?,?,?,?)",
                       (owner_id, scope, kind, text, source, by, at or now()))
-    activity_service.record(con, by, "memory_added", "memory", cur.lastrowid, f"Added to {owner_id}'s {scope} memory ({kind}): {text}", at=at)
+    if not quiet:        # onboarding adds a whole briefing and writes one line about it instead
+        activity_service.record(con, by, "memory_added", "memory", cur.lastrowid, f"Added to {owner_id}'s {scope} memory ({kind}): {text}", at=at)
     return dict(con.execute("SELECT * FROM memory WHERE id=?", (cur.lastrowid,)).fetchone())
 
 

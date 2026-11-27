@@ -2,7 +2,7 @@
 import sqlite3
 
 from app import intelligence
-from app.services import activity_service, approval_service, task_service
+from app.services import activity_service, approval_service, autopilot_service, task_service, ticket_service
 
 
 def overview(con: sqlite3.Connection) -> dict:
@@ -13,5 +13,7 @@ def overview(con: sqlite3.Connection) -> dict:
         "attention": {"approvals": approval_service.list_approvals(con, "pending"), **attention},
         "activity": activity_service.recent(con, 12, leave_out=("account",)),
         "manager": intelligence.get_backend().status(),
+        "autopilot": autopilot_service.state(con),
+        "support": ticket_service.counts(con),
         "sample": sample,
     }

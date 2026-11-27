@@ -15,7 +15,8 @@ from app.services import activity_service
 def _approval(con: sqlite3.Connection, row: sqlite3.Row) -> dict:
     d = dict(row)
     d["key"] = approval_key(d["id"])
-    d["action_label"] = policy.SENSITIVE_ACTIONS.get(d["action"], d["action"])
+    d["action_label"] = policy.APPROVAL_ACTIONS.get(d["action"], d["action"])
+    d["class_label"] = policy.APPROVAL_CLASSES.get(d["approval_class"], d["approval_class"])
     return d
 
 
@@ -37,14 +38,14 @@ def _name(con: sqlite3.Connection, pid: str) -> str:
 
 
 def request(con: sqlite3.Connection, action: str, summary: str, details: str, requested_by: str, task_id: int | None = None,
-            at: str | None = None) -> dict:
-    if action not in policy.SENSITIVE_ACTIONS:
-        raise Invalid(f"“{action}” is not a sensitive action. The ones that need approval are: {', '.join(policy.SENSITIVE_ACTIONS)}.")
-    cur = con.execute("INSERT INTO approvals(action,summary,details,requested_by,task_id,requested_at) VALUES(?,?,?,?,?,?)",
-                      (action, summary, details, requested_by, task_id, at or now()))
+            at: str | None = None, ticket_id: int | None = None) -> dict:
+    if action not in policy.APPROVAL_ACTIONS:
+        raise Invalid(f"“{action}” is not a sensitive action. The ones that need approval are: {', '.join(policy.APPROVAL_ACTIONS)}.")
+    cur = con.execute("INSERT INTO approvals(action,summary,details,requested_by,task_id,requested_at,approval_class,ticket_id) VALUES(?,?,?,?,?,?,?,?)",
+                      (action, summary, details, requested_by, task_id, at or now(), policy.approval_class(action), ticket_id))
     approval = _approval(con, _raw(con, cur.lastrowid))
     activity_service.record(con, requested_by, "approval_requested", "approval", approval["id"],
-                            f"{_name(con, requested_by)} asked to {_phrase(policy.SENSITIVE_ACTIONS[action])}: {summary}", at=at)
+                            f"{_name(con, requested_by)} asked to {_phrase(policy.APPROVAL_ACTIONS[action])}: {summary}", at=at)
     return approval
 
 
@@ -71,6 +72,9 @@ def decide(con: sqlite3.Connection, aid: int, decision: str, note: str, decided_
     activity_service.record_decision(con, decided_by, "approval", "approval", aid, status, note)
     activity_service.record(con, decided_by, "approval_decided", "approval", aid,
                             f"{_name(con, decided_by)} {status} the request to {_phrase(approval['action_label'])}: {approval['summary']}")
+    if approval["ticket_id"]:
+        from app.services import ticket_service         # a decision on a feature's gate moves that feature on
+        ticket_service.on_approval_decided(con, approval)
     return approval
 
 

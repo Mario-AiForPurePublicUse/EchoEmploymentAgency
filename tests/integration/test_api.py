@@ -35,17 +35,18 @@ def new_key() -> dict:
 
 
 class Organization(unittest.TestCase):
-    def test_only_krish_and_claude_krish_exist_and_the_manager_reports_to_krish(self):
+    def test_krish_claude_krish_and_the_linked_ainanban_are_the_organization(self):
         people = krish.get("/api/people").json()
         by_id = {p["id"]: p for p in people["items"]}
-        self.assertEqual(sorted(by_id), ["claude-krish", "krish"])
-        self.assertEqual((by_id["claude-krish"]["reports_to"], by_id["krish"]["reports_to"]), ("krish", None))
-        self.assertEqual((by_id["krish"]["employee_type"], by_id["claude-krish"]["employee_type"]), ("Human", "AI Agent"))
+        self.assertEqual(sorted(by_id), ["ainanban", "claude-krish", "krish"])
+        self.assertEqual((by_id["claude-krish"]["reports_to"], by_id["krish"]["reports_to"], by_id["ainanban"]["reports_to"]), ("krish", None, None))
+        self.assertEqual((by_id["krish"]["employee_type"], by_id["claude-krish"]["employee_type"], by_id["ainanban"]["employee_type"]), ("Human", "AI Agent", "External Agent"))
+        self.assertEqual(by_id["ainanban"]["origin"], "external")
         self.assertEqual((people["me"], people["board"]), ("krish", "board:krish"))
 
     def test_each_profile_has_everything_the_organization_screen_shows(self):
         for p in krish.get("/api/people").json()["items"]:
-            for field in ("name", "job_title", "rank", "employee_type", "responsibilities", "permissions", "status", "picture", "summary"):
+            for field in ("name", "job_title", "rank", "employee_type", "responsibilities", "permissions", "status", "picture", "summary", "color", "fields"):
                 self.assertIn(field, p)
             self.assertTrue(p["responsibilities"] and p["permissions"] and p["job_title"], p["id"])
 
@@ -57,7 +58,7 @@ class Organization(unittest.TestCase):
         me = krish.get("/api/session").json()["user"]
         self.assertEqual((me["role_label"], krish.get("/api/people/krish").json()["rank"]), ("Administrator", "Owner"))
         before = me["can"]
-        self.assertEqual(krish.patch("/api/people/krish", json={"rank": "Lead"}).status_code, 200)
+        self.assertEqual(krish.patch("/api/people/krish", json={"rank": "Director"}).status_code, 200)
         try:
             self.assertEqual(krish.get("/api/session").json()["user"]["can"], before)      # a rank change never changes what the account may do
         finally:
@@ -76,7 +77,7 @@ class Organization(unittest.TestCase):
         self.assertEqual(krish.patch("/api/people/claude-krish", json={"status": "asleep"}).json()["detail"], "Status must be Active, Away or Offline.")
         self.assertEqual(krish.patch("/api/people/claude-krish", json={"reports_to": "claude-krish"}).json()["detail"], "Nobody can report to themselves.")
         self.assertIn("loop", krish.patch("/api/people/krish", json={"reports_to": "claude-krish"}).json()["detail"])
-        self.assertEqual(krish.patch("/api/people/nobody", json={"rank": "Lead"}).status_code, 404)
+        self.assertEqual(krish.patch("/api/people/nobody", json={"rank": "Director"}).status_code, 404)
 
     def test_profile_pictures_are_checked_for_what_they_really_are(self):
         ok = krish.put("/api/people/claude-krish/picture", json={"picture": PNG})
@@ -91,7 +92,7 @@ class Organization(unittest.TestCase):
     def test_the_chart_grows_when_someone_is_added_without_touching_any_screen(self):
         with fresh_database(sample=False):
             with connect() as con:
-                org_service.create_person(con, id="analyst", name="An Analyst", kind="agent", job_title="Analyst", rank="Specialist", reports_to="claude-krish")
+                org_service.create_person(con, id="analyst", name="An Analyst", kind="agent", job_title="Analyst", rank="Analyst", reports_to="claude-krish")
                 tree = org_service.org_tree(con)
                 self.assertEqual(tree, [{"id": "krish", "reports": [{"id": "claude-krish", "reports": [{"id": "analyst", "reports": []}]}]}])
                 with self.assertRaises(Invalid):
@@ -129,7 +130,7 @@ class BoardRoom(unittest.TestCase):
     def test_private_and_shared_conversations_are_kept_apart(self):
         with fresh_database(sample=True):
             with connect() as con:
-                org_service.create_person(con, id="guest", name="A Guest", kind="human", job_title="Guest", rank="Associate", reports_to="krish")
+                org_service.create_person(con, id="guest", name="A Guest", kind="human", job_title="Guest", rank="Agent", reports_to="krish")
                 con.execute("INSERT INTO channels(id,kind,visibility,name,created_at) VALUES('board:team','board','shared','Team','2026-01-01T00:00:00Z')")
                 con.execute("INSERT INTO channel_members(channel_id,person_id,joined_at) VALUES('board:team','krish','2026-01-01T00:00:00Z')")
                 with self.assertRaises(Forbidden):
@@ -309,7 +310,7 @@ class Memory(unittest.TestCase):
     def test_private_memory_is_only_for_its_owner_and_their_manager_while_shared_memory_is_open(self):
         with fresh_database(sample=True):
             with connect() as con:
-                org_service.create_person(con, id="guest", name="A Guest", kind="human", job_title="Guest", rank="Associate", reports_to="krish")
+                org_service.create_person(con, id="guest", name="A Guest", kind="human", job_title="Guest", rank="Agent", reports_to="krish")
                 memory_service.add(con, "claude-krish", "shared", "fact", "The office is in Ohio.", "krish")
                 seen_by = lambda who: {m["scope"] for m in memory_service.list_memory(con, "claude-krish", who)}
                 self.assertEqual(seen_by("krish"), {"private", "shared"})

@@ -1,6 +1,9 @@
 import { api } from "./api.js";
-import { avatar, person } from "./state.js";
-import { esc } from "./util.js";
+import { avatar, can, person } from "./state.js";
+import { $, esc } from "./util.js";
+import { addAgentDialog } from "./people.js";
+import { openProfile } from "./profile.js";
+import { bindExternal, externalHtml } from "./external.js";
 
 /* One box on the chart. It opens that person's profile. */
 const node = p => `<button class="node" type="button" data-profile="${esc(p.id)}" aria-label="Open ${esc(p.name)}'s profile">
@@ -12,9 +15,16 @@ const tree = nodes => nodes.length ? `<ul>${nodes.map(n => `<li>${node(person(n.
 
 export async function mount(host) {
   const { roots } = await api("/org");
-  host.innerHTML = `<section class="org"><div class="th"><h1>Organization</h1></div>
+  host.innerHTML = `<section class="org"><div class="th"><h1>Organization</h1>${can("organization") ? `<button class="btn" id="addAgent" type="button">Add Agent</button>` : ""}</div>
     <p class="lede">Who is here and who reports to whom. Click a picture or a name to open a profile.</p>
     <div class="chart tree" role="group" aria-label="Organization chart">${tree(roots)}</div>
-    <p class="note locked">Adding team members is not available on screen yet. The chart draws itself from each person's reporting line, so anyone added later appears under whoever they report to.</p></section>`;
+    <div id="external"></div>
+    <p class="note locked">${can("organization") ? "Add an agent and it is onboarded straight away: it gets the base abilities, a briefing about the organization, and a task for its manager to fine-tune it. It appears under whoever it reports to. Only agents can be added for now." : "Only the administrator can add agents."}</p></section>`;
+  const loadExternal = async () => {
+    try { $("#external", host).innerHTML = await externalHtml(); bindExternal($("#external", host), loadExternal); } catch (err) { $("#external", host).innerHTML = `<p class="empty">${esc(err.message)}</p>`; }
+  };
+  loadExternal();
+  const add = $("#addAgent", host);
+  if (add) add.onclick = () => addAgentDialog(p => openProfile(p.id));
   return { destroy() {} };
 }

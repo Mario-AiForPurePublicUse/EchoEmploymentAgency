@@ -1,6 +1,8 @@
 import { api } from "./api.js";
 import { loadPeople } from "./state.js";
-import { esc } from "./util.js";
+import { applyAppearance, esc } from "./util.js";
+
+applyAppearance();
 import { renderShell, route, startPulse } from "./shell.js";
 
 const root = document.getElementById("root");

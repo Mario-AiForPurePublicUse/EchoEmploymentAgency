@@ -3,7 +3,6 @@ import { S, avatar, fullName, person } from "./state.js";
 import { $, clock, dayLabel, esc, newKey, skeleton, toast } from "./util.js";
 
 const POLL_MS = 3000;
-const LOCK = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>`;
 const SEND = `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>`;
 
 /* While nothing answers for the project manager, say so under Krish's last message instead of pretending. */
@@ -17,24 +16,22 @@ function receiptText(ch) {
 
 /*
  * One persistent conversation: its earlier history on request, new messages that arrive by themselves, and a box to write in.
- * opts: title, sub, banner (html under the header), headerExtra (html in the header).
- * Returns { destroy() }; call it before showing another screen.
+ * opts: channel (already loaded), placeholder, empty (text for a conversation with nothing in it yet).
+ * The header and the tabs belong to the room around it (room.js). Returns { destroy() }; call it before showing another screen.
  */
 export async function mountThread(host, cid, opts = {}) {
-  const ch = await api(`/channels/${encodeURIComponent(cid)}`);
-  const title = opts.title ?? ch.name, canWrite = ch.members.includes(S.me);
+  const ch = opts.channel || await api(`/channels/${encodeURIComponent(cid)}`);
+  const canWrite = ch.members.includes(S.me) && !ch.archived;
   const state = { last: 0, first: 0, lastFrom: null, lastAt: 0, lastDay: "", timer: null, dead: false, key: newKey() };
+  const others = ch.members.filter(m => m !== S.me).map(fullName);
+  const placeholder = opts.placeholder || `Message ${others.length > 2 ? "the group" : others.join(" and ") || "yourself"}`;
 
-  host.innerHTML = `<section class="thread">
-    <div class="thead"><span class="stack">${ch.members.map(m => avatar(m, "sm")).join("")}</span>
-      <div class="grow"><h1 class="th1"><span class="t">${esc(title)}</span>${ch.visibility === "private" ? `<span class="chip private" title="Only the people in this conversation can open it">${LOCK} Private</span>` : ""}</h1>
-        <div class="small muted">${esc(opts.sub || "")}</div></div>${opts.headerExtra || ""}</div>
-    ${opts.banner || ""}
+  host.innerHTML = `<div class="chatpane">
     <div class="log" id="log" aria-live="polite">${skeleton()}</div>
-    ${canWrite ? `<form class="composer" id="send"><textarea id="text" rows="1" maxlength="4000" aria-label="Message"
-        placeholder="Tell ${esc(fullName(S.manager))} what you need"></textarea>
-        <button class="send" type="submit" aria-label="Send" title="Send">${SEND}</button></form>` : ""}
-  </section>`;
+    ${canWrite ? `<form class="composer" id="send"><textarea id="text" rows="1" maxlength="4000" aria-label="Message" placeholder="${esc(placeholder)}"></textarea>
+        <button class="send" type="submit" aria-label="Send" title="Send">${SEND}</button></form>`
+      : ch.archived ? `<p class="watch">This group chat is archived. You can read it, but nobody can write in it. Restore it from the header to carry on.</p>` : ""}
+  </div>`;
 
   const log = $("#log", host);
 
@@ -96,7 +93,7 @@ export async function mountThread(host, cid, opts = {}) {
       const r = await api(`/channels/${encodeURIComponent(cid)}/messages${state.last ? `?after=${state.last}` : ""}`);
       if (state.dead) return;
       if (first) {
-        if (!r.items.length) log.innerHTML = `<p class="empty">Nothing yet. Say what you need and ${esc(fullName(S.manager))} will pick it up.</p>`;
+        if (!r.items.length) log.innerHTML = `<p class="empty">${esc(opts.empty || "Nothing yet. Say something to start the conversation.")}</p>`;
         earlierButton(r.has_more);
       }
       append(r.items);

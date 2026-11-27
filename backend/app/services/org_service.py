@@ -9,21 +9,26 @@ import re
 import sqlite3
 from collections import defaultdict
 
-from app.core import policy
+from app.core import config, policy
 from app.core.errors import Invalid, NotFound
 from app.services import activity_service
 
 PICTURE = re.compile(r"^data:image/(png|jpeg|webp);base64,([A-Za-z0-9+/=]+)$")
 PICTURE_MAGIC = {"png": b"\x89PNG", "jpeg": b"\xff\xd8\xff", "webp": b"RIFF"}
 PICTURE_LIMIT = 150_000       # characters of the data URL, about 110 KB of image
-EDITABLE = ("job_title", "rank", "status", "responsibilities", "summary", "reports_to")
+EDITABLE = ("name", "job_title", "rank", "status", "responsibilities", "permissions", "summary", "reports_to", "color", "fields", "voice")
+COLOR = re.compile(r"^#[0-9A-Fa-f]{6}$")
+MAX_FIELDS = 12
 
 
 def _person(row: sqlite3.Row) -> dict:
     d = dict(row)
     d["responsibilities"] = json.loads(d["responsibilities"])
     d["permissions"] = json.loads(d["permissions"])
-    d["employee_type"] = policy.EMPLOYEE_TYPES[d["kind"]]
+    d["fields"] = json.loads(d["fields"])
+    d["voice"] = {**policy.VOICE_DEFAULT, **json.loads(d["voice"])}
+    d["email"] = config.support_address() if d["kind"] == "agent" and d["origin"] == "internal" else ""        # every Echo agent is linked with the one support mailbox
+    d["employee_type"] = "External Agent" if d["origin"] == "external" else policy.EMPLOYEE_TYPES[d["kind"]]
     d["status_label"] = policy.PRESENCE[d["status"]]
     d["rank_order"] = policy.RANKS.index(d["rank"])
     return d
@@ -47,7 +52,7 @@ def get_person(con: sqlite3.Connection, pid: str) -> dict:
 
 def org_tree(con: sqlite3.Connection) -> list[dict]:
     """The chart from the top down: [{'id': ..., 'reports': [...]}]. Anyone who reports to someone sits under them."""
-    people = list_people(con)
+    people = [p for p in list_people(con) if p["origin"] == "internal"]       # linked external assistants have their own section
     known = {p["id"] for p in people}
     children, roots = defaultdict(list), []
     for p in people:
@@ -69,6 +74,25 @@ def _reports_under(con: sqlite3.Connection, pid: str) -> set[str]:
     return found
 
 
+def _voice(v: dict) -> dict:
+    """A voice setting, checked. It says how someone sounds; it never touches what they know, can do or answer for."""
+    merged = {**policy.VOICE_DEFAULT, **{k: v[k] for k in policy.VOICE_DEFAULT if k in v}}
+    if merged["provider"] not in policy.VOICE_PROVIDERS:
+        raise Invalid(f"Voice provider must be one of: {', '.join(policy.VOICE_PROVIDERS)}.")
+    if merged["tone"] not in policy.VOICE_TONES or merged["style"] not in policy.VOICE_STYLES:
+        raise Invalid("Choose a tone and a communication style from the lists.")
+    if not re.fullmatch(r"[a-z]{2,3}(-[A-Za-z0-9]{2,8})*", str(merged["language"])):
+        raise Invalid("Language must look like en-US or en-GB.")
+    try:
+        merged["speed"] = round(float(merged["speed"]), 2)
+    except (TypeError, ValueError):
+        raise Invalid("Speaking speed must be a number between 0.5 and 2.")
+    if not 0.5 <= merged["speed"] <= 2.0:
+        raise Invalid("Speaking speed must be between 0.5 and 2.")
+    merged["voice"] = str(merged["voice"]).strip()[:80]
+    return merged
+
+
 def update_profile(con: sqlite3.Connection, pid: str, actor: str, fields: dict) -> dict:
     """Change the editable parts of a profile. Rank and presence must come from the fixed lists."""
     current = get_person(con, pid)
@@ -82,10 +106,24 @@ def update_profile(con: sqlite3.Connection, pid: str, actor: str, fields: dict) 
             raise Invalid("Status must be Active, Away or Offline.")
         if key == "job_title" and not value.strip():
             raise Invalid("A job title cannot be empty.")
-        if key == "responsibilities":
+        if key == "name" and not value.strip():
+            raise Invalid("A name cannot be empty.")
+        if key == "color":
+            if not COLOR.match(value or ""):
+                raise Invalid("Choose a colour like #0E3A36: a hash sign and six letters or numbers.")
+            value = value.upper()
+        if key == "voice":
+            value = _voice(value)
+        if key == "fields":
+            value = [{"label": f["label"].strip(), "value": f["value"].strip()} for f in value if f["label"].strip() or f["value"].strip()]
+            if len(value) > MAX_FIELDS:
+                raise Invalid(f"Keep to {MAX_FIELDS} extra details or fewer.")
+            if any(not f["label"] for f in value):
+                raise Invalid("Every extra detail needs a label, such as “Time zone”.")
+        if key in ("responsibilities", "permissions"):
             value = [line.strip() for line in value if line.strip()]
             if len(value) > 12 or any(len(line) > 200 for line in value):
-                raise Invalid("Keep to 12 responsibilities of 200 characters or fewer.")
+                raise Invalid(f"Keep to 12 {'responsibilities' if key == 'responsibilities' else 'abilities'} of 200 characters or fewer.")
         if key == "reports_to" and value is not None:
             if value == pid:
                 raise Invalid("Nobody can report to themselves.")
@@ -98,7 +136,7 @@ def update_profile(con: sqlite3.Connection, pid: str, actor: str, fields: dict) 
         return current
     sets = ", ".join(f"{k}=?" for k in changes)
     con.execute(f"UPDATE people SET {sets} WHERE id=?",
-                (*(json.dumps(v) if k == "responsibilities" else v for k, v in changes.items()), pid))
+                (*(json.dumps(v) if k in ("responsibilities", "permissions", "fields", "voice") else v for k, v in changes.items()), pid))
     names = ", ".join(k.replace("_", " ") for k in changes)
     activity_service.record(con, actor, "profile_updated", "person", pid, f"{_who(con, actor)} updated {current['name']}'s profile ({names}).")
     return get_person(con, pid)

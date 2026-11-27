@@ -1,6 +1,6 @@
 import { api } from "./api.js";
-import { S, avatar, person } from "./state.js";
-import { $, $$, esc, skeleton, store } from "./util.js";
+import { S, avatar, can, person } from "./state.js";
+import { $, $$, APPEARANCES, appearance, esc, setAppearance, skeleton, store, toast } from "./util.js";
 import { openProfile } from "./profile.js";
 import { attentionCount } from "./attention.js";
 import * as home from "./home.js";
@@ -8,15 +8,25 @@ import * as board from "./board.js";
 import * as tasks from "./tasks.js";
 import * as org from "./org.js";
 import * as settings from "./settings.js";
+import * as chat from "./chat.js";
+import * as support from "./support.js";
+import * as usage from "./usage.js";
+import * as help from "./help.js";
+import * as updates from "./updates.js";
 
-const VIEWS = { home, board, tasks, org, settings };
+const VIEWS = { home, board, chat, tasks, support, org, usage, settings, help, updates };
 const ICON = p => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${p}</svg>`;
 const NAV = [
   ["home", "Home", ICON(`<path d="M4 11l8-7 8 7M6 10v9h12v-9"/>`)],
   ["board", "The Board Room", ICON(`<path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.4A8 8 0 1 1 21 12z"/>`)],
+  ["chat", "Chat Rooms", ICON(`<path d="M4 4.5h10a2 2 0 0 1 2 2V11a2 2 0 0 1-2 2H9l-3.5 2.8V13H4a1 1 0 0 1-1-1V5.5a1 1 0 0 1 1-1z"/><path d="M19 8.5h.5a1.5 1.5 0 0 1 1.5 1.5v5.2a1.5 1.5 0 0 1-1.5 1.5H19v2.6l-3.4-2.6H10.5a1.5 1.5 0 0 1-1.5-1.5V15"/>`)],
   ["tasks", "Tasks", ICON(`<rect x="4" y="4" width="4" height="16" rx="1.5"/><rect x="10" y="4" width="4" height="10" rx="1.5"/><rect x="16" y="4" width="4" height="13" rx="1.5"/>`)],
+  ["support", "Support", ICON(`<path d="M4 13a8 8 0 0 1 16 0"/><rect x="3" y="12" width="4" height="7" rx="1.6"/><rect x="17" y="12" width="4" height="7" rx="1.6"/><path d="M19 19c0 1.6-2 2.5-5 2.5"/>`)],
   ["org", "Organization", ICON(`<rect x="9" y="3" width="6" height="5" rx="1.5"/><rect x="3" y="16" width="6" height="5" rx="1.5"/><rect x="15" y="16" width="6" height="5" rx="1.5"/><path d="M12 8v4M6 16v-2h12v2"/>`)],
+  ["usage", "Usage", ICON(`<path d="M5 20v-8M12 20V5M19 20v-5"/>`)],
   ["settings", "Settings", ICON(`<circle cx="12" cy="12" r="3"/><path d="M12 3v2.5M12 18.5V21M3 12h2.5M18.5 12H21M5.6 5.6l1.8 1.8M16.6 16.6l1.8 1.8M5.6 18.4l1.8-1.8M16.6 7.4l1.8-1.8"/>`)],
+  ["help", "Help", ICON(`<circle cx="12" cy="12" r="9"/><path d="M9.6 9.4a2.5 2.5 0 1 1 3.6 2.2c-.8.4-1.2 1-1.2 1.8M12 17h.01"/>`)],
+  ["updates", "Update Log", ICON(`<path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/>`)],
 ];
 const TITLE = "Echo Employment Agency";
 
@@ -28,9 +38,12 @@ export function renderShell() {
     <nav class="rail" aria-label="Main">
       <div class="brand"><span class="mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M8 5h9M8 12h7M8 19h9M8 5v14"/></svg></span>
         <div>Echo Employment Agency<small>Your project, in order <a href="#settings" id="verTag" class="ver" title="What's new"></a></small></div></div>
-      ${NAV.map(([id, label, icon]) => `<button class="nav" type="button" data-view="${id}" title="${esc(label)}">${icon}<span class="lbl">${esc(label)}</span>${id === "home" ? `<span class="badge" id="bNeeds" title="Needs your attention"></span>` : ""}</button>`).join("")}
+      ${NAV.map(([id, label, icon]) => `<button class="nav" type="button" data-view="${id}" title="${esc(label)}">${icon}<span class="lbl">${esc(label)}</span>${id === "home" ? `<span class="badge" id="bNeeds" title="Needs your attention"></span>` : id === "support" ? `<span class="badge" id="bSupport" title="Unread tickets"></span>` : ""}</button>`).join("")}
+      <div class="autopilot" id="autoWrap"><button class="switch" id="autoSw" type="button" role="switch" aria-checked="false" aria-labelledby="autoName" title="Autopilot"><i class="knob" aria-hidden="true"></i></button>
+        <span class="alabel"><b id="autoName">Autopilot</b><small id="autoSub">Agents wait to be asked</small></span></div>
       <div class="railnote" id="railNote"></div>
       <div class="usercard">${avatar(S.me, "", true)}<span class="who"><b>${esc(me?.name || "You")}</b><small>${esc(S.user?.role_label || "")}</small></span>
+        <button class="x so" id="themeBtn" type="button"></button>
         <button class="x so" id="signOut" type="button" aria-label="Sign Out" title="Sign Out"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 16l-4-4 4-4M6 12h10"/></svg></button></div>
     </nav>
     <button class="railx" id="railX" type="button" aria-label="Collapse the menu" title="Collapse the menu"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg></button>
@@ -50,6 +63,46 @@ export function renderShell() {
   $("#railX").onclick = () => setMini(!app.classList.contains("mini"));
   $("#signOut").onclick = async () => { try { await api("/logout", { method: "POST" }); } catch (_) { /* the page reloads either way */ } location.reload(); };
   api("/changelog").then(c => { if (c.version) $("#verTag").textContent = "v" + c.version; }).catch(() => {});
+  $("#verTag").setAttribute("href", "#updates");
+  drawAppearance();
+  $("#themeBtn").onclick = () => {                                          // System, then Light, then Dark, then System again
+    const order = APPEARANCES.map(([k]) => k);
+    setAppearance(order[(order.indexOf(appearance()) + 1) % order.length]);
+  };
+  window.addEventListener("echo:appearance", drawAppearance);
+  $("#autoSw").onclick = async () => {
+    const sw = $("#autoSw"), next = sw.getAttribute("aria-checked") !== "true";
+    drawAutopilot({ on: next, note: "" });                       // move the switch at once; put it back if the server refuses
+    try { drawAutopilot(await api("/autopilot", { method: "PUT", body: { on: next } }), true); }
+    catch (err) { drawAutopilot({ on: !next, note: "" }); toast(err.message); }
+  };
+}
+
+/* The appearance button in the menu: a sun for Light, a moon for Dark, a half circle for System. */
+const SHAPES = {
+  light: `<circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M5.6 18.4L7 17M17 7l1.4-1.4"/>`,
+  dark: `<path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/>`,
+  system: `<circle cx="12" cy="12" r="8"/><path d="M12 4v16" /><path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor"/>`,
+};
+function drawAppearance() {
+  const btn = $("#themeBtn");
+  if (!btn) return;
+  const now = appearance(), label = APPEARANCES.find(([k]) => k === now)[1];
+  btn.innerHTML = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${SHAPES[now]}</svg>`;
+  btn.setAttribute("aria-label", `Appearance: ${label}. Change it.`);
+  btn.title = `Appearance: ${label}. Click for ${APPEARANCES[(APPEARANCES.findIndex(([k]) => k === now) + 1) % APPEARANCES.length][1]}.`;
+}
+
+/* The Autopilot switch in the menu. `say` adds a toast after a change. */
+function drawAutopilot(a, say = false) {
+  const sw = $("#autoSw");
+  if (!sw) return;
+  sw.setAttribute("aria-checked", String(a.on));
+  sw.disabled = !can("autopilot");
+  $("#autoWrap").classList.toggle("on", a.on);
+  $("#autoSub").textContent = a.on ? (a.running ? "Agents are working on their own" : "On · no model connected yet") : "Agents wait to be asked";
+  $("#autoWrap").title = a.on && a.note ? a.note : can("autopilot") ? "Let the agents work on their own. Approvals are still needed for sensitive actions." : "Only the administrator can change Autopilot.";
+  if (say) toast(a.on ? `Autopilot is on. ${a.note || "The agents are working on their own."}` : "Autopilot is off. The agents wait to be asked.");
 }
 
 /* Show the screen named in the address bar. Anything else in the address bar is left alone. */
@@ -81,6 +134,9 @@ export function startPulse() {
       const h = await api("/home");
       const n = attentionCount(h.attention), badge = $("#bNeeds");
       if (badge) badge.textContent = n || "";
+      drawAutopilot(h.autopilot);
+      const sb = $("#bSupport");
+      if (sb) sb.textContent = h.support?.unread || "";
       document.title = (n ? `(${n}) ` : "") + TITLE;
       const note = $("#railNote");
       if (note) note.textContent = `${h.manager.connected ? "" : `${S.manager === "claude-krish" ? "Claude Krish" : "The manager"} is not connected yet. `}${h.sample ? "Sample content." : ""}`.trim();

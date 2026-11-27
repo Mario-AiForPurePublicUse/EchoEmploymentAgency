@@ -1,6 +1,33 @@
 {
   "entries": [
     {
+      "version": "3.0.0",
+      "date": "2026-11-27",
+      "title": "Chat rooms, voice meetings, support, usage and a linked AiNanban",
+      "items": [
+        "Chat Rooms: a direct message with everyone in the organization, and group chats of up to 10 people that you start, add people to and archive. The Board Room is your direct message with Claude Krish.",
+        "Every room has Chat, Thinking and Meetings tabs. Thinking shows what the platform has recorded about what each agent is doing. Meetings keeps each call with its notes, and what was agreed last time so you can carry on by text or another call.",
+        "Voice meetings from any room or from an agent's profile: tiles with picture, title, activity, microphone and connection state, invite agents (10 people at most), remove people, end the meeting, request an agent's attention, a collapsible live transcript, and the call's own chat room, which stays afterwards.",
+        "Your microphone, camera and screen show on your own screen. Browser speech recognition turns speech into text, and an agent's words are spoken in the voice set on its profile, stopping the moment you talk. Audio is never recorded. A written transcript is kept only while everyone in the call agrees, and is removed after a retention period (30 days by default).",
+        "A conversation coordinator decides who may speak: one agent at a time, a person always interrupts, stale answers are dropped, agents are woken only when named or when the coordinator is asked a question, and agents cannot trigger each other in a loop. It is tested by simulation.",
+        "Meeting notes: participants, topics, decisions, action items, proposed tasks, open questions and approvals waiting. Anything proposed stays a proposal until a person confirms it, a confirmed item becomes a task only when a person creates it, and notes cannot be finalized while anything is undecided.",
+        "Agent voice profiles: provider, voice, language, speed, tone and style, with a preview. The voice is separate from the model, so changing one changes nothing about the other.",
+        "AiNanban is a linked external agent under Organization, with its own profile, identifier, owner, permissions and connection status. It reaches Echo only for customer support and feedback, through a versioned API with one-time link codes, scoped and revocable tokens, and its own sign-in on top of Tailscale. The API is specified in docs/integrations.",
+        "Support: one ticket system for the support mailbox and the AiNanban API, without duplicates. Tickets are categorized as bug, question, feedback or feature request, replies are found on their thread, drafts are written and sent only after you approve them, and a background worker keeps reading the mailbox with no browser open. Every Echo agent is linked with support@aiforpurepublicuse.ai.",
+        "Feature requests follow Submitted, Under Analysis, Awaiting Human Approval, Approved or Rejected, Development, Testing, Awaiting Release Approval and Released. Development needs a person's approval and release a second one. Echo never commits, pushes or deploys.",
+        "Usage: which agent is using the most, tokens per day over 7 or 30 days, and a model choice for each agent. Only Claude models can be chosen for now; local models on the NAS will be added later.",
+        "Add an agent from Organization. It is onboarded straight away with base abilities and a briefing on the organization in its memory, and a task opens for its manager to fine-tune it.",
+        "Profiles can be changed completely, an agent's too: name, colour, picture, title, level, status, reporting line, responsibilities, abilities, voice and extra details of your own.",
+        "The organization levels are created: Owner, C-Suite, VP, Director, Senior Manager, Manager, Agent and Analyst. The platform roles are created too: User, Moderator, Super User and Administrator. What each may do is not described yet, apart from promoting for Super User.",
+        "Promotions: an Administrator or Super User can promote someone to a higher level. It is posted on an announcement board on Home, where everyone can praise it.",
+        "An Autopilot switch in the menu lets the agents work on their own when it is on. It never lifts an approval.",
+        "Light, Dark or System appearance, chosen in Settings or with the button in the menu. The call window follows it too.",
+        "Help is its own tab again, and the Update Log is its own tab with entries you can collapse. Smoother animation throughout, switched off when the system asks for reduced motion.",
+        "Databases from 2.0.0 are upgraded in place and keep everything.",
+        "Not connected yet: no model answers for any agent, so nothing replies, no agent joins a call and Autopilot starts no work. The support mailbox needs its credentials (docs/integrations/support-mailbox.md). Sound and video are not sent between people. Sample usage is a placeholder."
+      ]
+    },
+    {
       "version": "2.0.0",
       "date": "2026-11-27",
       "title": "An organization of two, with approvals, memory and logs",

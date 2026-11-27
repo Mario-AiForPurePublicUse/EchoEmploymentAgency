@@ -1,11 +1,13 @@
 # Architecture
 
-Echo Employment Agency is one FastAPI process that serves a plain-JavaScript front end and the JSON API behind it, on one SQLite file. Version 2.0.0.
+Echo Employment Agency is one FastAPI process that serves a plain-JavaScript front end and two APIs on one SQLite file, plus a background worker thread. Version 3.0.0.
 
 ```
-Browser (frontend/)  ──HTTP, cookie──►  api/routes  ──►  services  ──►  db (SQLite)
-                                           │               │
-                                      sign-in gate     intelligence layer (placeholder)
+Browser (frontend/) ──HTTP, cookie────────►  api/routes   ──►  services  ──►  db (SQLite)
+AiNanban (iPhone)   ──HTTP, bearer token──►  api/routes/ext_v1  ──┘   │
+                                                │                     ├── intelligence layer (placeholder)
+                                          sign-in gate                ├── voice (coordinator, providers)
+Worker thread (background.py) ──────────────────────────────────────►├── connectors (support mailbox)
 ```
 
 ## Layers
@@ -14,75 +16,71 @@ Each layer talks only to the one beneath it, so any of them can be replaced with
 
 | Layer | Where | Responsibility |
 | --- | --- | --- |
-| Authentication | `core/auth.py`, `services/account_service.py`, `api/routes/session.py`, `api/deps.py` | Password hashes, server-side sessions, sign-in rate limit, who is signed in. |
-| Storage | `db/models.py`, `db/session.py`, `db/seed.py` | Tables, triggers, schema version, connection, sample content. |
-| Communications | `services/chat_service.py`, `api/routes/chat.py` | Conversations and messages, private or shared, paged. |
-| Intelligence | `intelligence/__init__.py` | The only way anything thinks or replies for Claude Krish. **Placeholder:** `NotConnected`. |
-| Rules | `services/task_service.py`, `approval_service.py`, `memory_service.py`, `org_service.py`, `activity_service.py`, `home_service.py`, `model_service.py` | What may happen and what gets written down. |
-| Policy | `core/policy.py` | Account roles, ranks, task states, which actions are sensitive. |
-| Interface | `frontend/` | Five tabs, no build step. |
+| Browser authentication | `core/auth.py`, `account_service.py`, `routes/session.py`, `api/deps.py` | Password hashes, server-side sessions, sign-in rate limit. |
+| Assistant authentication | `assistant_service.py`, `routes/ext_v1.py` | One-time link codes, hashed access and refresh tokens, scopes, revocation. Independent of the cookie and of Tailscale. |
+| Storage | `db/models.py`, `db/session.py`, `db/seed.py` | Tables, triggers, schema version and upgrades, sample content. |
+| Conversations | `chat_service.py`, `thinking_service.py` | Board Room, direct messages, groups, call chats; the trace of what agents did. |
+| Meetings | `call_service.py`, `meeting_service.py`, `voice/coordinator.py` | Calls, consent, transcripts, notes, history; who may speak. |
+| Support | `ticket_service.py`, `connectors/mail.py`, `background.py` | One ticket system for email and API, approved replies, the feature lifecycle, the worker. |
+| Intelligence | `intelligence/__init__.py`, `voice/layers.py` | The only way anything thinks or replies. **Placeholder:** `NotConnected`. |
+| Rules | `task_service.py`, `approval_service.py`, `memory_service.py`, `org_service.py`, `onboarding_service.py`, `announcement_service.py`, `usage_service.py`, `autopilot_service.py`, `activity_service.py`, `audit_service.py`, `model_service.py` | What may happen and what gets written down. |
+| Policy | `core/policy.py` | Roles, levels, scopes, task states, sensitive actions, ticket and feature vocabularies. |
+| Interface | `frontend/` | Ten tabs, no build step. |
 
 ## Data
 
-Schema version 2, held in `PRAGMA user_version`. An older database stops start-up with a plain message.
+Schema version 3 in `PRAGMA user_version`. A 2.0.0 database is upgraded in place (`db/session.py`, `_from_2`: two tables are rebuilt because SQLite cannot change a CHECK, columns are added, nothing is dropped). Anything older, or newer, stops start-up with a plain message.
 
 | Table | Holds |
 | --- | --- |
-| `people` | Everyone in the organization: name, job title, rank, employee type, status, `reports_to`, responsibilities, picture, model. |
-| `users`, `sessions` | Sign-in accounts (role, password hash, preferences) and server-side sessions (SHA-256 of the cookie token, expiry). |
-| `channels`, `channel_members`, `messages` | Conversations. `visibility` is `private` or `shared`. The Board Room is the private channel `board:krish`. |
-| `tasks` | `TSK-0001`-style keys, status, priority, owner, reviewer, parent, blocked reason. |
-| `approvals` | `APR-0001`-style keys, action, status, decided and consumed times. |
-| `memory` | Claude Krish's memory, `scope` private or shared. |
-| `activity_log`, `decision_log` | Append-only. Triggers abort any `UPDATE` or `DELETE`. |
-| `idempotency` | Request keys and the answer each produced. |
-| `models`, `meta` | Selectable models; the sample flag. |
+| `people` | Everyone, including AiNanban (`origin='external'`): profile, level, status, reporting line, voice, extra details. |
+| `users`, `sessions` | Accounts (platform role, hash, preferences) and server-side sessions. |
+| `channels`, `channel_members`, `messages` | Conversations: `board`, `direct`, `group`, `call`; private or shared; groups can be archived. |
+| `thinking` | What the platform recorded about an agent's work in a room. |
+| `calls`, `call_participants` | A call, who was invited, joined, left, muted. |
+| `meetings`, `meeting_consent`, `transcript_segments`, `meeting_items`, `meeting_metrics` | A meeting per call, consent, consented transcript, proposals and decisions, measured times. |
+| `tasks`, `approvals`, `memory`, `usage`, `announcements`, `praise` | Work, approvals (classes: operational, feature development, production release), memory, usage, promotions. |
+| `assistants`, `link_codes`, `assistant_tokens`, `ext_events`, `ext_audit` | The linked assistant, its one-time codes, hashed tokens, outbox, and append-only audit. |
+| `tickets`, `ticket_messages` | Support tickets and every message, each under a unique message ID. |
+| `activity_log`, `decision_log`, `ext_audit` | Append-only: triggers abort any change or removal. |
+| `idempotency`, `models`, `meta` | Request keys, selectable models, small facts such as the mailbox cursor. |
 
-Account role and organizational rank are separate columns in separate tables. `users.role` (`admin`) is checked by `requires(...)` on routes; `people.rank` is only displayed and drawn.
+Account role (`users.role`) and organizational level (`people.rank`) are separate columns in separate tables.
 
 ## How each requirement is met
 
 | Requirement | Implementation |
 | --- | --- |
-| Persistent conversations | `messages` rows are never deleted; `GET /channels/{id}/messages?before=` pages backwards. |
-| Persistent memory | `memory` table, `memory_service`; add and forget are both logged. |
-| Private / shared separation | `channels.visibility` and `memory.scope`, enforced in `chat_service` and `memory_service`. |
-| Structured tasks, unique IDs | `task_key(id)` gives `TSK-0001`; statuses in `policy.TASK_STATUSES`; completion only from In Review; reviewer is never the owner; blocking requires a reason. |
-| Approval controls | `policy.SENSITIVE_ACTIONS`. `approval_service.request` (no HTTP route, so a screen cannot fake one), `decide` (once, 409 after), `consume` (once, only for the approved action). |
-| Append-only logs | Four SQLite triggers; `activity_service.record` and `record_decision` are the only writers. |
-| Duplicate-execution prevention | `Idempotency-Key` header; `core/idempotency.run_once` runs the action inside `BEGIN IMMEDIATE`, stores the answer, and replays it for a repeated key. The same key with a different request is refused. |
-| Modular layers | The layers above. `intelligence.set_backend(...)` is how a model is connected. |
-| Plain-English errors | `core/errors.py` and the handlers in `main.py` return `{"message": ...}`; the front end shows it as is. |
-| Sign-in and sessions | PBKDF2-SHA256, 600,000 iterations, per-password salt. Cookie is HttpOnly, SameSite=Strict, Secure on https. `sign_in_gate` in `main.py` refuses every `/api` call except sign-in and health when there is no live session. |
-| Extensible organization | `reports_to` defines the chart. `org_service.create_person` adds someone; the chart and profiles need no change. No screen calls it. |
+| Persistent conversations and memory | Messages and memories are never deleted; paging by cursor. |
+| Private and shared separation | `channels.visibility`, `memory.scope`, enforced in services. Someone invited to a call gets that call, not the room's history. |
+| Approvals | `approval_service`: decided once, used once, only for the action approved; three classes; a decision on a feature gate moves the feature. A reply to a customer is its own approved action. |
+| Duplicate execution | `Idempotency-Key` for the browser API; `request_id` for the assistant API; a message ID is stored once. |
+| Append-only logs | SQLite triggers on `activity_log`, `decision_log`, `ext_audit`. |
+| Consent | A transcript is written only while every person in the call has agreed. Audio has no table and no code. |
+| Untrusted text | Email and API text is stored and shown. Nothing parses it for instructions; no reply is sent without a person approving it. |
+| Plain-English errors | Browser API: `{"detail": ...}`. Assistant API: `{"ok": false, "error": {"code", "message"}}`. Failed sends and mailbox calls keep their stage, HTTP status and the provider's own words. |
+| No commits, pushes or deploys | No code path runs a program or git (a test scans `backend/app`). A release is recorded after people did it. |
 
-## API
+## APIs
 
-All under `/api`. Everything except `POST /login` and `GET /health` needs a signed-in session.
+Browser (cookie), all under `/api`. Session, people (profiles, add agent, promote), channels (rooms, groups, direct, archive, thinking, meetings), calls (start, join, leave, invite, remove, end), meetings (state, consent, transcript, items, review, task, finalize, attention, events, metrics), tasks, approvals, memory, announcements, autopilot, usage, models, assistants (link code, revoke, scopes, audit), support (overview, tickets, drafts, approve, analysis, stage, poll), home, changelog, health.
 
-| Area | Routes |
-| --- | --- |
-| Session | `GET /session`, `POST /login`, `POST /logout`, `POST /password`, `PUT /preferences`, `GET /sessions`, `POST /sessions/end-others`, `DELETE /sessions/{id}` |
-| People | `GET /people`, `GET /people/{id}`, `PATCH /people/{id}`, `PUT` and `DELETE /people/{id}/picture`, `GET /org`, `GET /manager` |
-| Conversations | `GET /channels`, `GET /channels/{id}`, `GET` and `POST /channels/{id}/messages` |
-| Tasks | `GET` and `POST /tasks`, `GET` and `PATCH /tasks/{id}`, `POST /tasks/{id}/comments` |
-| Approvals | `GET /approvals`, `POST /approvals/{id}/decision`, `GET /decisions` |
-| Memory | `GET` and `POST /memory`, `DELETE /memory/{id}` |
-| Home and logs | `GET /home`, `GET /activity` |
-| Models | `GET` and `POST /models`, `DELETE /models/{id}`, `PUT /agents/models` |
-| Other | `GET /changelog`, `GET /health` |
+Assistant (bearer token), under `/api/ext/v1`: `register`, `token/refresh`, `token/revoke`, `health`, `support/tickets`, `features`, `events`, `activity`. Full contract: [integrations/ainanban-api-v1.md](integrations/ainanban-api-v1.md).
 
 ## Extending
 
-- **Connect a model:** implement `ProjectManagerBackend` (`status`, `on_message`) and pass it to `intelligence.set_backend`. A reply goes into the same conversation through `chat_service.post`; a sensitive action starts with `approval_service.request` and runs only after `approval_service.consume`.
-- **Add a person:** call `org_service.create_person` with a `reports_to`. The chart places them under that person.
-- **Add a sensitive action:** add it to `SENSITIVE_ACTIONS` in `core/policy.py`. Settings lists it automatically.
-- **Change the schema:** raise `SCHEMA_VERSION` in `core/config.py` and add the migration; `init_db` currently refuses anything older than the current version.
+- **Connect a model:** implement `ProjectManagerBackend` (`status`, `on_message`, `on_call_invite`, `on_autopilot`, `on_meeting_event`) and pass it to `intelligence.set_backend`. Answer through `chat_service.post`, `meeting_service.agent_speak` and `agent_update`, and record runs with `usage_service.record`.
+- **Another mailbox provider:** one class with `status`, `fetch`, `send` in `connectors/mail.py` and the same mailbox guard.
+- **Better speech or group audio:** implement the interfaces in `voice/providers.py`; see [architecture/voice.md](architecture/voice.md).
+- **Describe a role or level:** fill `CAPABILITIES` or `LEVEL_ABILITIES` in `core/policy.py`; Help shows it automatically.
+- **Add a person:** `org_service.create_person`, or Add Agent on screen.
 
 ## Running on Windows and over Tailscale
 
-`scripts/echo.py` is the one launcher; the `.sh` and `.cmd` files only call it. It picks `.venv/Scripts/python.exe` or `.venv/bin/python`, sets `PYTHONUTF8=1`, reads passwords as UTF-8, and `--host tailscale` binds to the address from `tailscale ip -4` (the macOS app path and the two Windows install paths are tried when `tailscale` is not on `PATH`). A non-local host without any password set is refused. `.gitattributes` keeps `.sh` files LF and `.cmd` files CRLF. `main.py` registers the `.js`, `.css`, `.json` and `.html` MIME types, because Windows takes them from its registry, where `.js` is sometimes plain text and the browser then refuses to run the script modules.
+`scripts/echo.py` is the one launcher; the `.sh` and `.cmd` files only call it. It picks `.venv/Scripts/python.exe` or `.venv/bin/python`, sets `PYTHONUTF8=1`, reads passwords as UTF-8, and `--host tailscale` binds to the address from `tailscale ip -4`. A non-local host with no password set is refused. `main.py` registers the `.js`, `.css`, `.json` and `.html` MIME types because Windows takes them from its registry, where `.js` is sometimes plain text.
+
+Tailscale decides who can reach the server. The browser API needs a sign-in and the assistant API needs its own token: reaching the server proves nothing. A customer-facing deployment would put a gateway in front of `/api/ext/v1`; the API is versioned and each call is self-contained, so customers never need to join the company's tailnet.
 
 Tailscale binding and sign-in were exercised on a Mac. The Windows paths are covered by unit tests of the path, line-ending and Tailscale-lookup logic, and have not been run on a Windows PC.
 
-Plain `http://100.x.x.x` is not a secure context, so the browser's `crypto.randomUUID` is missing; the front end builds request keys from `crypto.getRandomValues`.
+Plain `http://100.x.x.x` is not a secure context: `crypto.randomUUID` is missing (request keys use `getRandomValues`) and the microphone, camera and screen sharing are refused by the browser.

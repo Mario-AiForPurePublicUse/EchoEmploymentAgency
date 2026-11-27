@@ -1,7 +1,7 @@
 import { api } from "./api.js";
 import { S, fullName } from "./state.js";
 import { $, esc, skeleton, store } from "./util.js";
-import { mountThread } from "./thread.js";
+import { mountRoom } from "./room.js";
 import { attentionCount, attentionHtml, bindAttention } from "./attention.js";
 
 /* The Board Room: Krish's private, persistent conversation with Claude Krish, with what needs him on the table beside it. */
@@ -15,9 +15,11 @@ export async function mount(host) {
       <p class="small muted lead">What needs you, and what is stuck.</p><div id="tbody">${skeleton()}</div></div></aside></section>`;
 
   const room = $(".boardroom", host);
-  const thread = await mountThread($("#thread", host), S.board, {
+  const thread = await mountRoom($("#thread", host), S.board, {
     title: "The Board Room",
     sub: `Where direction is set. A private conversation between you and ${manager}, kept from one visit to the next.`,
+    placeholder: `Tell ${manager} what you need`,
+    empty: `Nothing yet. Say what you need and ${manager} will pick it up.`,
     headerExtra: `<button class="tabletog" id="tableTog" type="button" aria-controls="table" aria-expanded="${!closed}">On the Table <span class="n" id="tcount"></span></button>`,
     banner: `<div class="bstat" id="bstat" aria-live="polite"></div>`,
   });

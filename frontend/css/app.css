@@ -25,8 +25,12 @@
   --r-control:8px; --r-card:12px; --r-sheet:16px;
   --rail:232px;
 }
+/* Light is the base. Dark applies when the system asks for it (Appearance: System), or when it is chosen (Appearance: Dark).
+   Choosing Light keeps the light colours even on a dark system. The dark colours are listed twice because CSS cannot share them. */
+:root[data-theme="light"]{color-scheme:light}
+:root[data-theme="dark"]{color-scheme:dark}
 @media (prefers-color-scheme:dark){
-  :root{
+  :root:not([data-theme="light"]){
     --canvas:#121214; --card:#1C1C1F; --raised:#26262B; --sunken:#1E1E22; --table:#0F2A27;
     --ink:#F5F5F7; --ink2:#A1A1A6; --line:rgba(235,235,245,.14); --line-strong:rgba(235,235,245,.28);
     --accent:#5FD0B0; --accent-ink:#06241E; --accent-tint:rgba(95,208,176,.16);
@@ -37,11 +41,24 @@
     --shadow-lift:0 8px 22px rgba(0,0,0,.55),0 0 0 1px rgba(235,235,245,.1);
   }
 }
+:root[data-theme="dark"]{
+  --canvas:#121214; --card:#1C1C1F; --raised:#26262B; --sunken:#1E1E22; --table:#0F2A27;
+  --ink:#F5F5F7; --ink2:#A1A1A6; --line:rgba(235,235,245,.14); --line-strong:rgba(235,235,245,.28);
+  --accent:#5FD0B0; --accent-ink:#06241E; --accent-tint:rgba(95,208,176,.16);
+  --bubble:#2C2C30; --scrim:rgba(0,0,0,.55);
+  --todo:#7DAEF0; --working:#F0B35A; --blocked:#FF8A75; --review:#5CD0C8; --waiting:#B99AF0; --done:#6FD08C; --off:#98989D;
+  --waiting-fill:#B99AF0; --on-waiting:#1A0F33;
+  --shadow:0 1px 2px rgba(0,0,0,.5),0 0 0 1px rgba(235,235,245,.07);
+  --shadow-lift:0 8px 22px rgba(0,0,0,.55),0 0 0 1px rgba(235,235,245,.1);
+}
 @media (prefers-contrast:more){
   :root{--line:rgba(60,60,67,.55);--line-strong:rgba(60,60,67,.8);--ink2:var(--ink)}
 }
 @media (prefers-contrast:more) and (prefers-color-scheme:dark){
-  :root{--line:rgba(235,235,245,.5);--line-strong:rgba(235,235,245,.8)}
+  :root:not([data-theme="light"]){--line:rgba(235,235,245,.5);--line-strong:rgba(235,235,245,.8)}
+}
+@media (prefers-contrast:more){
+  :root[data-theme="dark"]{--line:rgba(235,235,245,.5);--line-strong:rgba(235,235,245,.8)}
 }
 
 *{box-sizing:border-box}

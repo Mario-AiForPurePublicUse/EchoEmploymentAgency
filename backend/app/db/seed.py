@@ -10,7 +10,7 @@ import json
 import sqlite3
 
 from app.core.util import board_id, now
-from app.services import activity_service, approval_service, memory_service
+from app.services import activity_service, approval_service, memory_service, usage_service
 
 MODELS = [
     ("claude-fable-5-2", "Claude Fable 5.2", "Anthropic"),
@@ -74,6 +74,10 @@ def seed(con: sqlite3.Connection, sample: bool = True) -> None:
 
 def _sample(con: sqlite3.Connection, room: str) -> None:
     con.execute("INSERT INTO meta(key,value) VALUES('sample','1')")
+    # A week of made-up usage so the Usage screen has something to show. Real rows come from the intelligence layer.
+    for days_ago, runs in ((6, 3), (5, 5), (4, 2), (3, 6), (2, 4), (1, 7), (0, 3)):
+        for n in range(runs):
+            usage_service.record(con, "claude-krish", "claude-opus-5-5", ("message", "task", "call")[n % 3], 1200 + 340 * n + 90 * days_ago, 380 + 120 * n, at=now(-days_ago * 24 * 60 - 20 - 30 * n))
 
     def say(sender: str, minutes_ago: int, text: str) -> None:
         con.execute("INSERT INTO messages(channel_id,sender_id,text,at) VALUES(?,?,?,?)", (room, sender, text, now(-minutes_ago)))
