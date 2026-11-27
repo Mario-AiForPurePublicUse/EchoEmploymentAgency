@@ -1,17 +1,28 @@
-# Frontend and Dashboard (Candidate)
+# Frontend
 
-> **Status:** Preliminary / under design  |  **As of:** November 20, 2026  |  **Document type:** Living document — this file will change as we learn, test, and design the project.
+The interface for Claude Krish and his team. Plain HTML, CSS and JavaScript modules, served by the backend. There is no build step.
 
-The existing proof-of-concept dashboard designed with Krish and Claude is a valuable reference. This folder is a **proposed future code location**, not a claim that the existing dashboard has already been migrated here.
+```
+index.html        the page, and the places a dialog and a message appear
+css/app.css       every style
+js/main.js        starts the app
+js/shell.js       the sidebar, the screen router and the badge for decisions
+js/api.js         the one place that calls the server
+js/state.js       who is on the team, and the round pictures
+js/thread.js      a conversation: messages, receipts and the box to write in
+js/board.js       The Board Room and On the Table
+js/chat.js        The Chat Room
+js/members.js     who is in a chat, and starting a group chat
+js/tickets.js     Tickets, the ticket page and the decision cards
+js/usage.js       Usage: models and history
+js/help.js        Help and the update log
+```
 
-The placeholder files are arranged as a possible TypeScript/Next.js application; this framework is not final.
+Start it with `scripts/start.sh` from the repository root and open http://127.0.0.1:8770.
 
-## Desired operator experience
+Rules the screens follow:
 
-- Business-focused overview: agents, tasks, blockers, approvals, operational health.
-- Drill down from each task to owner, instructions, evidence, tests, version and outcome.
-- Separate task status from priority; colors are supplementary indicators.
-- Show meaningful agent communications rather than endless repetitive reports.
-- Restrict administrative actions using application authorization, not just hidden buttons.
-
-Start by assessing and preserving useful existing screens. Do not rebuild the interface unless a defined MVP requirement warrants it.
+- Status and priority are separate. A colour is never the only way to tell a status.
+- Every control can be reached and used with the keyboard, and has a visible focus ring.
+- Motion is brief and is switched off when the system asks for reduced motion.
+- Anything that can fail shows the server's own message.

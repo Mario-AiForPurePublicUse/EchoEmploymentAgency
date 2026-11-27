@@ -1,0 +1,19 @@
+{
+  "entries": [
+    {
+      "version": "1.0.0",
+      "date": "2026-11-27",
+      "title": "First version of the interface",
+      "items": [
+        "The Board Room: talk to Claude Krish, your project manager, with what needs you and what is stuck on the table at the right.",
+        "The Chat Room: direct chats with each agent, group chats you start yourself, and the chats the agents have with each other.",
+        "Tickets: four panes (To do, Working, In review, Done), sub tasks under each ticket, search, filters and a ticket page with its history.",
+        "Usage: choose the exact model each agent runs on, add models to the list, and see runs and tokens by agent, day and week.",
+        "Help: how the rooms work, who is on the team, and this update log.",
+        "Light and dark appearance that follow the system, with text that follows the browser's text size.",
+        "Runs on this Mac only and has no sign-in yet.",
+        "The agents are not connected yet. Messages you send are saved and show as waiting. The conversations, tickets and usage are sample content."
+      ]
+    }
+  ]
+}

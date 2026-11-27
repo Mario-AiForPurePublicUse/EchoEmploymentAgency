@@ -1,65 +1,58 @@
 # Echo Employment Agency
 
-> **Status:** Preliminary / under design  \|  **As of:** November 20, 2026  \|  **Document type:** Living document \- this file will change as we learn, test, and design the project.
+A communications and tasks interface for Krish. He talks to **Claude Krish**, his project manager, who runs a small team of four subagents, and follows the work as tickets.
 
-Echo Employment Agency is a proposed AI-assisted software development and operations environment being developed with **AI for Pure Public Use**. The intention is to turn an existing multi-agent proof of concept into a reliable, measurable and maintainable workflow for completing real tasks.
+The wider design notes, principles and open questions are in [MASTERREADME.md](MASTERREADME.md).
 
-**This repository is a working design space, not a statement that all its proposed components are implemented.** Technologies, roles, directory names and responsibilities may change after technical discovery and discussion with Krish.
+## The screens
 
-## What is known as of November 20
+| Screen | What it does |
+| --- | --- |
+| **The Board Room** | Krish's conversation with Claude Krish. **On the Table**, at the right, lists what needs Krish, what is blocked, what is being worked on and what is next. |
+| **Chat Room** | A direct chat with each subagent, group chats Krish starts himself, and the chats the agents have with each other. |
+| **Tickets** | Four panes (To do, Working, In review, Done) with sub tasks, search, filters, grouping by parent and a ticket page with its history. |
+| **Usage** | Choose the exact model each agent runs on, add models to the list, and see runs and tokens by agent, day and week. |
+| **Help** | How the screens work, who is on the team, and the update log. |
 
-- Krish has an existing proof-of-concept frontend where Claude-powered agents communicate with an agent called Echo and produce updates and reports.  
-- Example agent messages are currently being exchanged through shared Google Drive files. The actual execution, code storage, integration and deployment mechanisms still need to be mapped and verified.  
-- Several Windows systems, a MacBook and a ZimaCube are registered on the business Tailscale tailnet; their precise specifications and service roles are being inventoried.  
-- A ZimaCube/NAS has accessible shared areas identified as `/agents`, `/models`, `/ops` and `/shared`.  
-- The current project structure is a proposed place to organize work. Empty file placeholders do **not** mean services, models, tests, or controls are operational.
+## The team
 
-## Immediate MVP objective
+| Agent | Role |
+| --- | --- |
+| Claude Krish | Project manager. Turns requests into tickets, hands them out and brings back decisions and blockers. |
+| Developer | Plans the change. |
+| Implementer | Makes the change in a restricted workspace and attaches the evidence. |
+| QA Reviewer | Checks every deliverable against its acceptance criteria. Never reviews its own work. |
+| Documenter | Writes down what was decided and done. |
 
-**Prove that one supervised agent can receive a clear task, execute within a restricted development environment, produce a verifiable deliverable, and complete a documented review-and-approval cycle.** Only then consider scaling to two, three, or more agents. Additional agent capacity depends on hardware, task complexity and human oversight.
+None of these is one of the agents already running on Krish's own board.
 
-## Principles
+## Run it
 
-1. Preserve and learn from the existing prototype before proposing replacement architecture.  
-2. Make source code and agent instructions version-controlled; use reviewable changes, not untracked edits.  
-3. Define each agent's role, tools, permitted actions, communication triggers and acceptance criteria.  
-4. Separate development/testing from production; a `sandbox/` directory alone is **not** security isolation.  
-5. Do not store passwords, access tokens, private keys or sensitive audit evidence in Git.  
-6. Prefer reuse of existing infrastructure and free/open-source tools where practical; validate costs before committing.  
-7. Require observable outcomes and human authorization for consequential changes.
+```bash
+scripts/setup.sh     # once: a private Python environment in .venv/
+scripts/start.sh     # then open http://127.0.0.1:8770
+```
 
-## Repository map
+It listens on this machine only and has no sign-in yet. The first start creates `data/echo.sqlite3` with sample content; delete that file to start again.
 
-| Directory | Intended responsibility |
-| :---- | :---- |
-| `agents/` | Agent contracts, roles, tool permissions, configuration |
-| `orchestrator/` | Proposed task routing, state changes and coordination |
-| `models/` | Model inventory, test comparisons and selection criteria |
-| `backend/` | Candidate application API and service layer |
-| `frontend/` | Candidate dashboard and operational interface |
-| `infrastructure/` | Networks, compute, NAS, deployment and recovery |
-| `projects/` | Project planning, task requirements and release gates |
-| `tests/` | Verification plans and test automation |
-| `sandbox/` | Proposed isolated experiment environment |
-| `audit/` | Human-maintained IT governance and control testing |
-| `docs/` | Architecture, decisions, runbooks and inventory |
+```bash
+.venv/bin/python -m unittest discover -s tests/integration -v     # the tests
+```
 
-## Proposed task flow (to validate)
+## What is built and what is not
 
-`Approved requirement → Agent assignment → Sandbox implementation → Automated checks → Independent review → Human approval → Controlled deployment → Documentation and closure`
+- **Built:** the five screens, the API behind them (FastAPI and SQLite) and tests for its rules.
+- **Not connected yet:** the agents. A message Krish sends is saved and shows as waiting. The conversations, tickets and usage are sample content.
+- **Not built yet:** sign-in.
 
-## Version control and safety
+Decisions are recorded in [docs/DECISIONS.md](docs/DECISIONS.md) and releases in [docs/changelog.json](docs/changelog.json), which the Help screen shows.
 
-A private Git repository is planned, **not yet confirmed established**. Before the first commit, write and review `.gitignore`; confirm that generated files, secrets, personal data and private evidence are excluded. Do not connect agents to production systems by default.
+## Layout
 
-## Near-term discovery questions
-
-- Where is Krish's current frontend/backend code actually stored? Are Git history and backups already available?  
-- What processes run on each machine, and how do agents discover and communicate with one another?  
-- Which model and coding harness does each agent use? What tools and credentials are granted?  
-- What does a genuinely completed task look like, including independent tests and approval?  
-- Which part of the existing dashboard and workflow should be retained for the MVP?
-
-## Document status
-
-Owner, architecture, frameworks, deployment approach and business scope remain under review. Update this README when decisions are recorded in `docs/DECISIONS.md`; distinguish observed facts from proposals and open questions.
+| Path | What is in it |
+| --- | --- |
+| `frontend/` | The interface: `index.html`, `css/app.css` and plain JavaScript modules in `js/`. No build step. |
+| `backend/app/` | The API: `api/routes`, `services` (the rules), `schemas`, `db` (tables and sample content). |
+| `docs/` | Decisions, the update log and the planning documents. |
+| `tests/integration/` | API tests. |
+| `scripts/` | `setup.sh` and `start.sh`. |
