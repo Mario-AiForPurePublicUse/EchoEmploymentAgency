@@ -69,7 +69,7 @@ def add_resource(body: dict = Body(...), user: dict = Depends(current_user)):
 @router.post("/registry/resources/{rid}/approve", dependencies=[need])
 def approve_resource(rid: str, body: dict = Body(default={}), user: dict = Depends(current_user)):
     with connect() as con:
-        return device_service.approve(con, user["person_id"], rid, body.get("scopes"))
+        return device_service.approve(con, user["person_id"], rid, body.get("scopes"), body.get("work_kinds"))
 
 
 @router.post("/registry/resources/{rid}/revoke", dependencies=[need])

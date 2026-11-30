@@ -37,7 +37,8 @@ class Agent:
     coordinator: bool = False
     connected: bool = True
     muted: bool = False
-    working: bool = False
+    working: bool = False       # busy on something now (an activity), not whether it may work: that is `active`
+    active: bool = True         # the employee is Active and activation is on. An agent that is not active cannot be woken or speak
     aliases: tuple = ()
     may_speak: bool = True      # permission to speak is separate from permission to hear. Without it, an agent can prepare and ask, not speak.
     may_act: bool = False
@@ -48,7 +49,7 @@ class Agent:
         return [self.name, *( [parts[0]] if len(parts) > 1 else [] ), *self.aliases]
 
     def available(self) -> bool:
-        return self.connected and not self.muted and not self.revoked
+        return self.connected and not self.muted and not self.revoked and self.active
 
 
 @dataclass
@@ -76,7 +77,7 @@ class Coordinator:
         self.agents = {a.id: a for a in agents}
         self.clock, self.max_chain, self.cooldown = clock, max_chain, cooldown
         self.lease, self.queue_ttl = lease, queue_ttl
-        self.addressee: str | None = None        # who is being spoken to now; a follow-up with no name goes to them
+        self.addressees: dict[str, str | None] = {}   # for each person, who they are speaking to now; their follow-up with no name goes to them, and nobody else's does
         self.floor_since = 0.0                   # when the current speaker took the floor, for the speaking lease
         self.sequence: dict[str, int] = {}       # the order a group request is answered in
         self.pending_permission: dict[str, tuple] = {}
@@ -91,6 +92,7 @@ class Coordinator:
         self.woken: dict[str, dict] = {}    # agent -> {"turn", "reason", "proposed"} for the current turn
         self._order = 0
         self.speaking_token: dict[str, int] = {}
+        self.requests: dict[str, float] = {}     # who has asked for the floor (raised a hand), and when
 
     # --- who hears what ----------------------------------------------------------------------------------
     def entries(self) -> list[router.Entry]:
@@ -108,7 +110,8 @@ class Coordinator:
         return {"do": "wake", "agent": agent, "turn": self.turn, "reason": reason}
 
     def hear(self, speaker: str, text: str, human: bool = True) -> list[dict]:
-        """A finished utterance. Returns which agents to wake. An agent's own words never wake that agent."""
+        """A finished utterance by a person (human=True) or by an employee. Returns which agents to wake. Only a person's words wake anyone: an employee's words, its own or
+        another's, never do, so no chain of employees can start without a person, and nothing an employee says (or a voice reads out) is an instruction to another."""
         actions = []
         if human:
             if self.floor == speaker:
@@ -117,32 +120,30 @@ class Coordinator:
             self.chain = 0
             self.woken = {}
             self.queue = []
-            decision = router.route(text, speaker, self.entries(), current=self.addressee)
+            decision = router.route(text, speaker, self.entries(), current=self.addressees.get(speaker))
             if decision.kind == "clarify":
                 return [{"do": "clarify", "candidates": decision.candidates, "reason": decision.reason}]
             if decision.kind == "sequential":
-                self.addressee = None
+                self.addressees[speaker] = None
             elif decision.addressee is not None:
-                self.addressee = decision.addressee
+                self.addressees[speaker] = decision.addressee
             self.sequence = {t["id"]: i for i, t in enumerate(decision.targets)}
             for t in decision.targets:
                 why = {"coordinator": "coordinator", "group request": "group"}.get(t["reason"], "addressed")
                 actions.append({**self._wake(t["id"], why), "may_speak": t["may_speak"], "may_act": t["may_act"], "context": t["context"]})
             return actions
-        if self.chain >= self.max_chain:
-            return [{"do": "drop", "agent": speaker, "reason": "loop guard"}] if self.addressed(text, speaker) else []
-        for a in self.addressed(text, speaker):
-            actions.append(self._wake(a, "addressed_by_agent"))
+        if self.addressed(text, speaker):             # an employee that names another is heard by the room, and wakes nobody: only a person, or a structured invitation, does
+            return [{"do": "drop", "agent": speaker, "reason": "an employee cannot wake another by speaking its name"}]
         return actions
 
     def invite(self, agent: str) -> list[dict]:
         """The coordinator asks another agent to contribute. It does not need a high relevance, but it is not a priority."""
-        return [self._wake(agent, "invited")] if agent in self.agents and self.agents[agent].connected and not self.agents[agent].muted else []
+        return [self._wake(agent, "invited")] if agent in self.agents and self.agents[agent].available() else []
 
     def request_attention(self, agent: str) -> list[dict]:
         """A person asks an agent for its attention, the way a raised hand does."""
         a = self.agents.get(agent)
-        if a is None or not a.connected or a.muted:
+        if a is None or not a.available():
             return [{"do": "drop", "agent": agent, "reason": "not available"}]
         return [self._wake(agent, "addressed")]
 
@@ -162,8 +163,8 @@ class Coordinator:
     # --- when an agent has something to say --------------------------------------------------------------------
     def propose(self, agent: str, text: str, turn: int, relevance: float = 1.0) -> list[dict]:
         a = self.agents.get(agent)
-        if a is None or not a.connected or a.muted or a.revoked:
-            return [{"do": "drop", "agent": agent, "reason": "revoked" if a and a.revoked else "not available"}]
+        if a is None or not a.connected or a.muted or a.revoked or not a.active:
+            return [{"do": "drop", "agent": agent, "reason": "revoked" if a and a.revoked else "not active" if a and not a.active else "not available"}]
         if not text.strip():
             return [{"do": "drop", "agent": agent, "reason": "nothing to add"}]
         if turn != self.turn:
@@ -272,6 +273,42 @@ class Coordinator:
         self.agents[agent].may_speak = True
         held = self.pending_permission.pop(agent, None)
         return self.propose(agent, *held) if held else []
+
+    # --- what a moderator and the room can see and do with the floor ----------------------------------------------
+    def request_floor(self, who: str) -> list[dict]:
+        self.requests[who] = self.clock()
+        return [{"do": "floor_requested", "person": who}]
+
+    def clear_requests(self, who: str | None = None) -> int:
+        n = len(self.requests) if who is None else int(who in self.requests)
+        self.requests = {} if who is None else {k: v for k, v in self.requests.items() if k != who}
+        return n
+
+    def interrupt(self) -> list[dict]:
+        """A moderator cuts off whoever is speaking, and everything waiting to be said. Nothing prepared for before this moment is spoken after it."""
+        actions = []
+        if self.floor in self.agents:
+            actions.append({"do": "cancel", "agent": self.floor, "token": self.speaking_token.pop(self.floor, self.token), "reason": "interrupted by a moderator"})
+        actions += [{"do": "drop", "agent": p.agent, "reason": "interrupted by a moderator"} for p in self.queue]
+        self.queue, self.floor = [], None
+        self.turn += 1
+        self.woken = {}
+        return actions
+
+    def revoke_floor(self, agent: str) -> list[dict]:
+        """The permission to speak is withdrawn (it can be granted again). Whatever it was saying stops and its audio in flight is refused."""
+        if agent in self.agents:
+            self.agents[agent].may_speak = False
+        self.pending_permission.pop(agent, None)
+        self.requests.pop(agent, None)
+        return self._remove(agent, "floor revoked")
+
+    def view(self) -> dict:
+        left = max(0.0, self.lease - (self.clock() - self.floor_since)) if self.floor in self.agents else None
+        return {"speaker": self.floor, "generation": self.token, "lease_seconds_left": None if left is None else round(left, 1), "turn": self.turn,
+                "queue": [{"agent": p.agent, "waited_seconds": round(self.clock() - p.at, 1)} for p in sorted(self.queue, key=lambda p: (-p.priority, p.order))],
+                "requests": [{"person": k, "waited_seconds": round(self.clock() - v, 1)} for k, v in sorted(self.requests.items(), key=lambda kv: kv[1])],
+                "waiting_for_permission": sorted(self.pending_permission)}
 
     def is_current(self, agent: str, token: int) -> bool:
         """Is this audio still the one the floor was given for? Late or cancelled audio fails this and must not be played."""

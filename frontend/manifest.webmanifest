@@ -2,6 +2,8 @@
   "name": "Echo Employment Agency",
   "short_name": "Echo",
   "description": "The private workplace for Krish and the company's employees, products and customers' support.",
+  "id": "./",
+  "lang": "en",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

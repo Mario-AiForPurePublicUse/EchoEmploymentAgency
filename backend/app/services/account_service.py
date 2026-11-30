@@ -12,7 +12,7 @@ def normalise(login: str) -> str:
 
 def find(con: sqlite3.Connection, login: str) -> sqlite3.Row | None:
     return con.execute(
-        "SELECT u.login, u.person_id, u.role, u.password_hash, u.session_days, u.enter_sends, p.name "
+        "SELECT u.login, u.person_id, u.role, u.password_hash, u.session_days, u.enter_sends, u.suspended_at, p.name "
         "FROM users u JOIN people p ON p.id = u.person_id WHERE u.login=?", (normalise(login),)).fetchone()
 
 
@@ -25,8 +25,40 @@ def payload(con: sqlite3.Connection, user: dict) -> dict:
 
 
 def accounts(con: sqlite3.Connection) -> list[dict]:
-    rows = con.execute("SELECT u.login, u.role, u.password_hash, p.name FROM users u JOIN people p ON p.id = u.person_id ORDER BY u.login")
-    return [{"login": r["login"], "name": r["name"], "role": policy.ROLE_LABEL[r["role"]], "has_password": bool(r["password_hash"])} for r in rows]
+    rows = con.execute("SELECT u.login, u.role, u.password_hash, u.suspended_at, p.name FROM users u JOIN people p ON p.id = u.person_id ORDER BY u.login")
+    return [{"login": r["login"], "name": r["name"], "role": policy.ROLE_LABEL[r["role"]], "has_password": bool(r["password_hash"]), "suspended": bool(r["suspended_at"])} for r in rows]
+
+
+def suspend(con: sqlite3.Connection, actor_login: str, login: str, why: str = "") -> dict:
+    """An administrator stops an account at once: every session of it ends, it cannot sign in, its open WebSockets close within a second, and its media credentials are revoked.
+    You cannot suspend yourself, and the last account that can administer cannot be suspended, so nobody can be locked out by accident."""
+    from app.services import media_service
+    from app.core.util import now
+    row = find(con, login)
+    if row is None:
+        raise NotFound("There is no such account.")
+    if row["login"] == normalise(actor_login):
+        raise Invalid("You cannot suspend your own account.")
+    admins = [r["login"] for r in con.execute("SELECT login FROM users WHERE role='admin' AND suspended_at IS NULL")]
+    if row["role"] == "admin" and admins == [row["login"]]:
+        raise Invalid("This is the last administrator who is not suspended. Suspending it would lock everyone out of administration.")
+    con.execute("UPDATE users SET suspended_at=? WHERE login=?", (now(), row["login"]))
+    ended = auth.revoke_others(con, row["login"], None)
+    con.execute("UPDATE call_participants SET state='left', left_at=? WHERE person_id=? AND state='joined'", (now(), row["person_id"]))
+    con.execute("DELETE FROM push_subscriptions WHERE person_id=?", (row["person_id"],))            # no device of a suspended person is sent anything
+    revoked = media_service.revoke_everywhere(con, row["person_id"], "account suspended")
+    activity_service.record(con, normalise(actor_login), "account_suspended", "account", row["login"],
+                            f"{normalise(actor_login)} suspended the account {row['login']} ({row['name']}): {ended} sessions ended, {revoked} media credentials revoked." + (f" Reason: {why}" if why else ""))
+    return {"login": row["login"], "suspended": True, "sessions_ended": ended, "media_revoked": revoked}
+
+
+def resume(con: sqlite3.Connection, actor_login: str, login: str) -> dict:
+    row = find(con, login)
+    if row is None:
+        raise NotFound("There is no such account.")
+    con.execute("UPDATE users SET suspended_at=NULL WHERE login=?", (row["login"],))
+    activity_service.record(con, normalise(actor_login), "account_resumed", "account", row["login"], f"{normalise(actor_login)} let the account {row['login']} sign in again. It has to sign in afresh.")
+    return {"login": row["login"], "suspended": False}
 
 
 def _check_new_password(password: str) -> None:

@@ -1,6 +1,6 @@
 # Model registry, computing resources and device onboarding
 
-Version 4.0.0. Code: `services/model_registry_service.py`, `resource_service.py`, `device_service.py`, `api/routes/registry.py`, `api/routes/device_bridge.py`. Tests: `tests/integration/test_workforce.py` (`ModelRegistry`, `Scheduling`, `Devices`), `test_operations.py` (`Http`).
+Version 4.1.0. Code: `services/model_registry_service.py`, `resource_service.py`, `device_service.py`, `api/routes/registry.py`, `api/routes/device_bridge.py`. Tests: `tests/integration/test_workforce.py` (`ModelRegistry`, `Scheduling`, `Devices`), `test_operations.py` (`Http`).
 
 Nothing was read from the NAS, no model file was opened, loaded, moved or deleted, no software was installed on any device, and no real device was paired. Pairing was exercised with simulated devices that are plain function calls and a test client.
 
@@ -49,3 +49,7 @@ All calls carry `Authorization: Bearer <credential>`. Errors have the form `{"de
 ## Mobile intelligence
 
 Downloading a model file to a phone does not make the phone an inference server: a compatible bridge app that speaks this protocol and a runtime (for example MLX or llama.cpp) are needed, and the phone's sandbox, battery and thermal limits apply. A phone is therefore treated as intermittent, takes only background work, and when it disconnects its work is recovered. Commercial customers' devices are never recruited. No bridge app exists; the protocol was tested with a simulated device.
+
+## Added in 4.1.0
+
+Approving a device now says two separate things: the calls it may make (scopes) and the kinds of job it may take (`work_kinds`, `inference` unless a person says more, or `reference.<name>`). `bridge_claim` takes only those kinds, only for employees listing the device. The emergency stop suspends every device credential for work without revoking it. `reference.*` kinds exist for the reference worker; no tool work (an agent's commands) is a device kind. Quarantined models stay ineligible for scheduling; nothing downloads, loads or runs a model. No phone bridge exists: a phone needs a bridge runtime that speaks the device protocol (the reference worker is the tested example to copy), and it would be paired the same way as any device.

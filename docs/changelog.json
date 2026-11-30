@@ -1,6 +1,22 @@
 {
   "entries": [
     {
+      "version": "4.1.0",
+      "date": "2026-11-29",
+      "title": "Safety around activation, real audio between people, and a hardened support mailbox",
+      "items": [
+        "A customer's ticket can no longer be reached, reopened or answered by guessing or forging a ticket number, a [SUP-n] tag or a thread reference. A message joins a ticket only if it quotes a message of that ticket, comes from that customer and reaches that product's mailbox; anything else waits in the review queue for you and nothing is said to the sender. (Implemented and tested. The live mailbox is still switched off.)",
+        "Nothing an AI employee could do works while activation is off: not queueing, claiming, delegating, tools, model calls, speaking, background recovery or a start-up. The emergency stop now says exactly what it did: running work cancelled, work that may already have changed something outside Echo marked uncertain and listed, speech cut off, devices stopped, queued work held, and only you can resume. (Implemented and tested.)",
+        "Calls carry audio between people, browser to browser and encrypted, with a moderator who can grant, revoke, invite, interrupt and mute. Verified once, by hand, between two signed-in browsers on one Mac with test tones, including a reconnect and a live suspension. Not verified on separate devices or across networks; no media server exists. (Integration-tested; physically unverified.)",
+        "Approvals are bound to who asked, exactly what, their permissions at the time, an expiry and a single use, and you can revoke one. A reference worker, a real separate program, proves that work can be claimed, followed, cancelled, recovered after a crash and stopped over the device bridge. (Integration-tested with synthetic work.)",
+        "A sandbox for running commands for future coding employees: a real operating-system boundary on macOS that keeps commands away from keys, cookies, other repositories, the NAS and the network, with time, memory and output limits. Off on other systems. (Implemented and tested on macOS.)",
+        "Prices, budgets and spending holds: a price counts only after you approve it, paid work needs a budget with room, and money is held before any paid call. Nothing paid is connected. (Implemented and tested with synthetic work.)",
+        "Support attachments are checked, stored under random names outside served folders, quarantined and downloaded only as files. Products can read their repository's own documents, read-only and only when you press Refresh; what they say is shown as reported, with the commit it came from, and waits for your review. Nothing was fetched from GitHub. (Implemented and tested.)",
+        "You can suspend an account and everything it has open ends within a second. Pages on other sites cannot make your browser change things. The app asks the browser to forget its saved copies on sign-out or when the page is out of date. Administration has Costs and Access tabs. Web push is prepared, with a private payload, but nothing is sent.",
+        "Upgrades keep a protected copy of the old database, and the steps to upgrade and roll back are written and tested. Echo can be kept running with bounded restarts. Calls need the websockets package, which Echo.command setup installs. (Tested on macOS; not run on Windows.)"
+      ]
+    },
+    {
       "version": "4.0.0",
       "date": "2026-11-29",
       "title": "The workforce infrastructure: employees, models, devices, durable work, products and notifications",

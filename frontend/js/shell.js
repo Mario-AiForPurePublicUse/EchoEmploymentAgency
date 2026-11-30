@@ -1,4 +1,5 @@
 import { api } from "./api.js";
+import { forgetThisSession } from "./session.js";
 import { S, avatar, can, person } from "./state.js";
 import { $, $$, APPEARANCES, appearance, esc, setAppearance, skeleton, store, toast } from "./util.js";
 import { openProfile } from "./profile.js";
@@ -87,7 +88,7 @@ export function renderShell() {
   };
   setMini(store.get("mini") === "1");
   $("#railX").onclick = () => setMini(!app.classList.contains("mini"));
-  $("#signOut").onclick = async () => { try { await api("/logout", { method: "POST" }); } catch (_) { /* the page reloads either way */ } location.reload(); };
+  $("#signOut").onclick = async () => { try { await api("/logout", { method: "POST" }); } catch (_) { /* the page reloads either way */ } await forgetThisSession(); location.reload(); };
   api("/changelog").then(c => { if (c.version) $("#verTag").textContent = "v" + c.version; }).catch(() => {});
   $("#verTag").setAttribute("href", "#updates");
   drawAppearance();

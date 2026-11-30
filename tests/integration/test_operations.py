@@ -220,10 +220,10 @@ class Acknowledgments(unittest.TestCase):
         with fresh_database(sample=False), connect() as con:
             t, _ = ticket_service.ingest_email(con, email())
             a = ack_service.get(con, t["id"])
-            con.execute("UPDATE acknowledgments SET mode='live', state='queued', claimed_at='2020-01-01T00:00:00Z' WHERE id=?", (a["id"],))
+            con.execute("UPDATE acknowledgments SET mode='live', state='attempted', claimed_at='2020-01-01T00:00:00Z' WHERE id=?", (a["id"],))
             self.assertEqual(ack_service.recover_stuck(con), 1)
             stuck = ack_service.get(con, t["id"])
-            self.assertEqual((stuck["state"], stuck["error_stage"]), ("failed", "interrupted"))
+            self.assertEqual((stuck["state"], stuck["error_stage"]), ("uncertain", "interrupted"))
             self.assertIn("may or may not have gone out", stuck["error_detail"])
             self.assertEqual(ack_service.send_prepared(con, Mailbox()), 0)
 
@@ -594,7 +594,7 @@ class Operations(unittest.TestCase):
             raw.close()
             session.init_db()
             with connect() as con:
-                self.assertEqual(con.execute("PRAGMA user_version").fetchone()[0], 4)
+                self.assertEqual(con.execute("PRAGMA user_version").fetchone()[0], config.SCHEMA_VERSION)
                 after = {t: con.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in before}
                 self.assertEqual({k: v for k, v in after.items() if k != "activity_log"}, {k: v for k, v in before.items() if k != "activity_log"})
                 self.assertEqual(con.execute("SELECT title FROM tasks WHERE description='Version 3 data.'").fetchone()[0], "Keep me")
@@ -660,7 +660,7 @@ class Http(unittest.TestCase):
     def test_the_administration_overview_distinguishes_configured_simulated_and_connected(self):
         data = self.krish.get("/api/admin/overview").json()
         self.assertEqual(set(data), {"version", "employees", "resources", "models", "providers", "jobs", "delegations", "products", "approvals", "usage", "backups", "health", "blocked",
-                                     "mailbox", "workload", "sessions", "security"})
+                                     "mailbox", "workload", "sessions", "security", "costs", "sandbox", "accounts", "media", "repositories", "attachments", "calls"})
         self.assertIn("Not recorded", data["usage"]["cost"])
         self.assertEqual([p["kind"] for p in data["providers"] if p["connected"]], ["mock"])
         claude = next(e for e in data["employees"] if e["id"] == "claude-krish")

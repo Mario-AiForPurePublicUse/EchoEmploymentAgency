@@ -13,6 +13,7 @@ Pairing attempts are rate limited per address like sign-in is, and a used, expir
 """
 import hashlib
 import json
+import re
 import secrets
 import sqlite3
 
@@ -67,11 +68,18 @@ def pair(con: sqlite3.Connection, code: str, address: str, identity: dict, capab
     return {"pairing_id": rid, "claim_secret": secret, "status": "pending_approval", "resource": res}
 
 
-def approve(con: sqlite3.Connection, actor: str, rid: str, scopes: list[str] | None = None) -> dict:
+def approve(con: sqlite3.Connection, actor: str, rid: str, scopes: list[str] | None = None, work_kinds: list[str] | None = None) -> dict:
+    """Approving a device says two separate things: which calls it may make (scopes) and which kinds of job it may take (work_kinds, "inference" unless the person says more).
+    Approval never means "any job": a device claims only the kinds listed here, only for employees that list it as a resource."""
     scopes = list(dict.fromkeys(scopes or list(policy.DEVICE_SCOPES)))
     if any(s not in policy.DEVICE_SCOPES for s in scopes):
         raise Invalid(f"Scopes must be from: {', '.join(policy.DEVICE_SCOPES)}.")
+    kinds = list(dict.fromkeys(work_kinds or ["inference"]))
+    if not kinds or any(not re.match(policy.WORK_KIND, str(k)) for k in kinds):
+        raise Invalid("A device takes jobs of kind “inference” or “reference.<name>”, and nothing else.")
     res = resource_service.approve(con, actor, rid)
+    con.execute("UPDATE resources SET work_kinds=? WHERE id=?", (json.dumps(kinds), rid))
+    res = resource_service.get(con, rid)
     con.execute("INSERT INTO meta(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", (f"device.scopes.{rid}", json.dumps(scopes)))
     return res
 
@@ -107,20 +115,32 @@ def authenticate(con: sqlite3.Connection, bearer: str | None) -> dict:
     if res["state"] != "approved":
         raise Failure("device_auth", "resource_not_approved", f"{res['name']} is {res['state_label']}.", 403)
     con.execute("UPDATE device_credentials SET last_used_at=? WHERE id=?", (now(), row["id"]))
-    return {"resource": res, "scopes": json.loads(row["scopes"])}
+    return {"resource": res, "scopes": json.loads(row["scopes"]), "suspended": bool(row["suspended_at"])}
 
 
 def need(device: dict, scope: str) -> None:
     if scope not in device["scopes"]:
         raise Failure("device_auth", "scope_missing", f"This credential does not include “{scope}”.", 403)
+    if device.get("suspended") and scope.startswith("work:"):
+        raise Failure("device_auth", "emergency_stop", "The emergency stop is on: this device may report in, but it takes and reports no work until a person resumes.", 423)
+
+
+def suspend_all(con: sqlite3.Connection) -> int:
+    """The emergency stop: every live credential stops taking and reporting work at once. The device is not revoked or unpaired; a person's resume restores it."""
+    return con.execute("UPDATE device_credentials SET suspended_at=? WHERE revoked_at IS NULL AND suspended_at IS NULL", (now(),)).rowcount
+
+
+def resume_all(con: sqlite3.Connection) -> int:
+    return con.execute("UPDATE device_credentials SET suspended_at=NULL WHERE suspended_at IS NOT NULL").rowcount
 
 
 # --- what an approved device does -----------------------------------------------------------------------------------
 
 def bridge_claim(con: sqlite3.Connection, device: dict) -> dict | None:
-    """Give the device the next inference job assigned to it, with its lease. Only a job this device can run: its resource must be approved and have room."""
+    """Give the device the next job it was approved for and that is assigned to it, with its lease. Its resource must be approved and have room, the employee must list it
+    as a resource, and the job's kind must be one the person approved this device for."""
     need(device, "work:claim")
-    return job_service.claim(con, device["resource"]["id"], resource_id=device["resource"]["id"], kinds=("inference",))       # a device runs inference only, never an agent's tool work
+    return job_service.claim(con, device["resource"]["id"], resource_id=device["resource"]["id"], kinds=tuple(device["resource"]["work_kinds"]))
 
 
 def own_job(con: sqlite3.Connection, device: dict, jid: int) -> None:

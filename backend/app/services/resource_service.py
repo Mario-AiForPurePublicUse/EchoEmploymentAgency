@@ -15,7 +15,7 @@ from app.core.util import now, seconds_since
 from app.services import activity_service, org_service
 
 ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")
-JSON_FIELDS = ("gpu", "runtimes", "constraints", "availability")
+JSON_FIELDS = ("gpu", "runtimes", "constraints", "availability", "work_kinds")
 
 
 def _slug(name: str) -> str:

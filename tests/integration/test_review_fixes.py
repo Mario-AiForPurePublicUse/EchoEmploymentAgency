@@ -302,7 +302,7 @@ class Upgrade(unittest.TestCase):
                 con.execute("PRAGMA user_version=3")
             session.init_db()                                                                                # must not raise
             with connect() as con:
-                self.assertEqual(con.execute("PRAGMA user_version").fetchone()[0], 4)
+                self.assertEqual(con.execute("PRAGMA user_version").fetchone()[0], config.SCHEMA_VERSION)
                 self.assertEqual(employee_service.get(con, "old-agent")["lifecycle"], "approved")
                 self.assertEqual(len(harness_service.current(con, "old-agent")["config"]["responsibilities"]), 12)
             copy = config.DB_PATH.with_name(config.DB_PATH.name + ".v3.bak")

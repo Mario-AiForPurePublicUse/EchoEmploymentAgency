@@ -13,6 +13,7 @@ import json
 import re
 import sqlite3
 
+from app import sandbox
 from app.core import policy
 from app.core.errors import Forbidden, Invalid, NotFound
 from app.core.util import now
@@ -147,10 +148,13 @@ def authorize(con: sqlite3.Connection, pid: str, tool: str, job_id: int | None =
         deny("only a person may do this.")
     if tool not in policy.TOOLS:
         deny("it is not a known tool.")
-    if not employee_service.is_working(con, pid):
-        deny(f"they are {policy.LIFECYCLE_LABEL[employee_service.lifecycle(con, pid)]}, not Active.")
+    blocker = employee_service.work_blocker(con, pid)
+    if blocker:
+        deny(blocker)
     if tool not in employee_service.get(con, pid)["tools"]:
         deny("it is not on their approved list.")
+    if tool == "run_commands" and not sandbox.available():
+        deny(f"running commands is switched off on this computer. {sandbox.status()['reason']}")
     if job_id is not None:                                  # work that was delegated carries its own, narrower list
         job = con.execute("SELECT delegation_id FROM jobs WHERE id=? AND employee_id=?", (job_id, pid)).fetchone()
         if job and job["delegation_id"]:

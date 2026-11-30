@@ -1,10 +1,10 @@
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Body, Depends, Request
 
 from app.api.deps import current_user, idempotency_key
 from app.core import idempotency
 from app.db.session import connect
 from app.schemas.support import ConsentIn, FinalizeIn, ItemIn, MetricIn, MutedIn, PersonIn, ReviewIn, SegmentIn, SpokenIn
-from app.services import call_service, meeting_service
+from app.services import call_service, media_service, meeting_service
 
 router = APIRouter()
 
@@ -37,7 +37,7 @@ def consent(mid: int, body: ConsentIn, user: dict = Depends(current_user)):
 @router.post("/meetings/{mid}/transcript", status_code=201)
 def add_segment(mid: int, body: SegmentIn, user: dict = Depends(current_user)):
     with connect() as con:
-        return meeting_service.add_segment(con, mid, user["person_id"], body.text, body.source)
+        return meeting_service.add_segment(con, mid, user["person_id"], body.text, body.source, final=body.final)
 
 
 @router.get("/meetings/{mid}/transcript")
@@ -80,6 +80,65 @@ def attention(mid: int, body: PersonIn, user: dict = Depends(current_user)):
 def muted(mid: int, body: MutedIn, user: dict = Depends(current_user)):
     with connect() as con:
         return meeting_service.set_muted(con, mid, user["person_id"], body.muted)
+
+
+@router.get("/meetings/{mid}/floor")
+def floor(mid: int, user: dict = Depends(current_user)):
+    """Who has the floor, who is waiting, who asked, and whether you may moderate."""
+    with connect() as con:
+        return meeting_service.floor_state(con, mid, user["person_id"])
+
+
+@router.post("/meetings/{mid}/floor/request")
+def floor_request(mid: int, user: dict = Depends(current_user)):
+    with connect() as con:
+        return meeting_service.request_floor(con, mid, user["person_id"])
+
+
+@router.post("/meetings/{mid}/floor/grant")
+def floor_grant(mid: int, body: PersonIn, user: dict = Depends(current_user)):
+    with connect() as con:
+        return {"actions": meeting_service.grant_floor(con, mid, user["person_id"], body.person)}
+
+
+@router.post("/meetings/{mid}/floor/revoke")
+def floor_revoke(mid: int, body: PersonIn, user: dict = Depends(current_user)):
+    with connect() as con:
+        return {"actions": meeting_service.revoke_floor(con, mid, user["person_id"], body.person)}
+
+
+@router.post("/meetings/{mid}/floor/invite")
+def floor_invite(mid: int, body: PersonIn, user: dict = Depends(current_user)):
+    with connect() as con:
+        return {"actions": meeting_service.invite_to_speak(con, mid, user["person_id"], body.person)}
+
+
+@router.post("/meetings/{mid}/floor/interrupt")
+def floor_interrupt(mid: int, user: dict = Depends(current_user)):
+    with connect() as con:
+        return {"actions": meeting_service.interrupt_speaker(con, mid, user["person_id"])}
+
+
+@router.post("/meetings/{mid}/floor/clear")
+def floor_clear(mid: int, user: dict = Depends(current_user)):
+    with connect() as con:
+        return {"cleared": meeting_service.clear_requests(con, mid, user["person_id"])}
+
+
+@router.post("/meetings/{mid}/moderate")
+def moderate(mid: int, body: dict = Body(...), user: dict = Depends(current_user)):
+    with connect() as con:
+        return meeting_service.moderate(con, mid, user["person_id"], str(body.get("person", "")), str(body.get("action", "")))
+
+
+@router.get("/calls/{call_id}/media")
+def media(call_id: int, user: dict = Depends(current_user)):
+    """A short-lived media credential for this call, only if a media server is configured, and only for someone who has joined it. Without one, calls use direct audio."""
+    with connect() as con:
+        call_service.get(con, call_id, user["person_id"])
+        if not media_service.status()["livekit_configured"]:
+            return {**media_service.status(), "token": None}
+        return {**media_service.status(), **media_service.issue(con, call_id, user["person_id"])}
 
 
 @router.post("/meetings/{mid}/speaking")

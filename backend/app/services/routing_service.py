@@ -49,14 +49,16 @@ def revoke(con: sqlite3.Connection, actor: str, conv: str, person: str) -> dict:
     return permissions(con, conv, person)
 
 
-def addressee(con: sqlite3.Connection, conv: str) -> str | None:
-    row = con.execute("SELECT addressee FROM routing_state WHERE conversation_id=?", (conv,)).fetchone()
+def addressee(con: sqlite3.Connection, conv: str, speaker: str) -> str | None:
+    """Who this person was last talking to in this conversation. Kept per conversation and per person: what one person said to an employee never decides where another person's
+    follow-up goes."""
+    row = con.execute("SELECT addressee FROM routing_context WHERE conversation_id=? AND speaker=?", (conv, speaker)).fetchone()
     return row["addressee"] if row else None
 
 
-def _remember(con: sqlite3.Connection, conv: str, who: str | None) -> None:
-    con.execute("""INSERT INTO routing_state(conversation_id,addressee,turn,updated_at) VALUES(?,?,1,?)
-                   ON CONFLICT(conversation_id) DO UPDATE SET addressee=excluded.addressee, turn=turn+1, updated_at=excluded.updated_at""", (conv, who, now()))
+def _remember(con: sqlite3.Connection, conv: str, speaker: str, who: str | None) -> None:
+    con.execute("""INSERT INTO routing_context(conversation_id,speaker,addressee,turn,updated_at) VALUES(?,?,?,1,?)
+                   ON CONFLICT(conversation_id,speaker) DO UPDATE SET addressee=excluded.addressee, turn=turn+1, updated_at=excluded.updated_at""", (conv, speaker, who, now()))
 
 
 def names_for(person: dict, employee: dict | None) -> list[str]:
@@ -87,10 +89,10 @@ def route_message(con: sqlite3.Connection, conv: str, speaker: str, text: str, s
         others = [entry for entry in entries(con, conv, members) if entry.id != speaker]
         agent = next((e for e in others if e.kind == "agent" and e.available and e.hear), None)
         return {"kind": "deliver" if agent else "none", "to": [agent.id] if agent else [], "reason": "A direct conversation: it is for the other person.", "candidates": []}
-    decision = router.route(text, speaker, entries(con, conv, members), current=addressee(con, conv), source=source)
+    decision = router.route(text, speaker, entries(con, conv, members), current=addressee(con, conv, speaker), source=source)
     if decision.kind == "sequential":
-        _remember(con, conv, None)
+        _remember(con, conv, speaker, None)
     elif decision.addressee is not None:
-        _remember(con, conv, decision.addressee)
+        _remember(con, conv, speaker, decision.addressee)
     return {"kind": decision.kind, "to": decision.ids(), "reason": decision.reason, "candidates": decision.candidates,
             "may_act": {t["id"]: t["may_act"] for t in decision.targets}}

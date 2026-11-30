@@ -1,6 +1,6 @@
 # Echo Employment Agency
 
-![Version](https://img.shields.io/badge/version-4.0.0-0B5D52)
+![Version](https://img.shields.io/badge/version-4.1.0-0B5D52)
 ![Python](https://img.shields.io/badge/python-3.11%2B-3776AB)
 ![FastAPI](https://img.shields.io/badge/FastAPI-009688)
 ![SQLite](https://img.shields.io/badge/SQLite-003B57)
@@ -35,6 +35,7 @@ Everything is kept: conversations, memory, decisions, meetings and logs. Anythin
 - Every room has **Chat**, **Thinking** (what the platform recorded about an agent's work) and **Meetings** tabs.
 - **Voice meetings** from any room or an agent's profile: tiles with each person's activity, microphone and connection state, invite and remove people, a live transcript, and the call's own chat room.
 - A **conversation coordinator** so only one agent speaks at a time, a person can always interrupt, and agents cannot trigger each other in a loop.
+- **Audio between people** in a call, browser to browser and encrypted, set up over Echo's own signalling; a moderator controls who may speak (grant, revoke, invite, interrupt, mute); a media server (LiveKit) can be added later.
 - **Meeting notes** and history: decisions, action items and proposed tasks stay proposals until a person confirms them.
 
 **Work and organization**
@@ -48,7 +49,9 @@ Everything is kept: conversations, memory, decisions, meetings and logs. Anythin
 - A **background worker** that reads the support mailbox with no browser open.
 
 **Trust**
-- Sign-in with server-side sessions, an approval system (decided once, used once), and append-only activity, decision and audit logs.
+- Sign-in with server-side sessions, account suspension that ends everything at once, protection against other sites' pages, an approval system (bound to who asked, what exactly, and their permissions; decided once, used once, revocable), and append-only activity, decision and audit logs.
+- An **emergency stop** that has exact semantics (work cancelled or marked uncertain, voice cut, devices suspended, queued work held, resume only by a person), and **spending controls** (approved prices, budgets, atomic holds) that must pass before any paid work could start.
+- A **sandbox** for running commands for future coding employees, only inside a proved operating-system boundary (macOS today; off elsewhere).
 - A written meeting transcript only while everyone present agrees. Audio is never recorded.
 - Light, Dark or System appearance.
 
@@ -57,7 +60,16 @@ Everything is kept: conversations, memory, decisions, meetings and logs. Anythin
 | Area | Status |
 | --- | --- |
 | Chat rooms, groups, tasks, approvals, memory, logs, organization, profiles, usage, Autopilot switch, appearance | **Implemented** |
-| Voice meetings: records, consent, transcript, coordinator, notes, history, voice profiles, browser speech | **Implemented.** Audio between several people is not. |
+| Voice meetings: records, consent, transcript, coordinator, notes, history, voice profiles, browser speech | **Implemented.** |
+| Audio between people (WebRTC through Echo's signalling) | **Verified once, manually,** between two separately signed-in browsers on one Mac with synthetic tones; reconnect and live revocation too. **Not** verified on separate devices, over a NAT or relay, or with a microphone. No LiveKit or TURN server exists. |
+| Floor control, media credentials, per-person routing | **Integration-tested.** Tokens were never accepted by a real media server. |
+| Activation enforced everywhere, exact emergency stop, bound approvals | **Implemented and tested.** Nobody is activated. |
+| Reference worker (a real process over the device bridge) | **Integration-tested** on macOS with real server and worker processes; synthetic jobs only. |
+| Sandbox for commands | **Implemented and tested on macOS.** Off on other systems. |
+| Prices, budgets, atomic holds | **Implemented and tested with synthetic work.** No paid provider is connected. |
+| Support-ticket reference fix, attachments, review queue | **Implemented and tested.** The live mailbox stays disabled until you approve it. |
+| Read-only repository reader and document imports | **Implemented and tested with a stand-in transport and AiNanBan's local documents.** Nothing was fetched from GitHub. |
+| Bounded restart supervisor, upgrade and rollback proof | **Implemented and tested on macOS.** Not run on Windows. |
 | Support tickets, feature lifecycle, background worker | **Implemented** and tested |
 | AiNanban API (support and feedback) | **Implemented and tested** with requests that stand in for the app. The iPhone app does not call it yet. |
 | Support mailbox `support@aiforpurepublicuse.ai` | **Connector written, not connected.** Needs credentials; tested only against a fake transport. |
@@ -130,11 +142,11 @@ Tailscale decides who can reach Echo. Echo still requires its own sign-in, and A
 
 ### Upgrading
 
-A 2.0.0 database is upgraded in place the first time 3.0.0 starts and keeps everything. Stop Echo and copy `data/echo.sqlite3` first; `data/` is not tracked by git. A 1.0.0 database is refused with an explanation: delete the file once and start again.
+A 4.0.0 database (version 4) is upgraded to 4.1.0 (version 5) in place the first time it starts, with a read-only copy kept beside it. **Take a backup with the running version first and follow [the upgrade and rollback steps](docs/runbooks/backup-recovery.md).** A 2.0.0 database is upgraded in place the first time 3.0.0 starts and keeps everything. Stop Echo and copy `data/echo.sqlite3` first; `data/` is not tracked by git. A 1.0.0 database is refused with an explanation: delete the file once and start again.
 
 ### Running it without anyone signed in
 
-The background worker lives inside the server, so Echo has to keep running to read the mailbox. Starting at boot is not set up; the options for Windows and macOS are in [docs/integrations/support-mailbox.md](docs/integrations/support-mailbox.md).
+The background worker lives inside the server, so Echo has to keep running to read the mailbox. `Echo.command start --supervise` keeps it running safely: a server that stops after working is started again at most 5 times in 10 minutes, one that fails to start is not started again, and after giving up it leaves `data/crash-loop.json` and stays off until you run `start --reset-crash-loop` (see [deployment](docs/runbooks/deployment.md)). Starting at boot is not set up; the options for Windows and macOS are in [docs/integrations/support-mailbox.md](docs/integrations/support-mailbox.md).
 
 ## Configuration
 
@@ -151,6 +163,13 @@ Settings come from the environment or a `.env` file in the repository root (not 
 | `ECHO_MAIL_PROVIDER`, `ECHO_GMAIL_CLIENT_ID`, `ECHO_GMAIL_CLIENT_SECRET`, `ECHO_GMAIL_REFRESH_TOKEN` | | Mailbox credentials. All four are needed. See the [mailbox guide](docs/integrations/support-mailbox.md). |
 | `ECHO_WORKER`, `ECHO_WORKER_SECONDS` | `1`, `60` | Turn the background worker off with `0`; how often it runs |
 | `ECHO_TRANSCRIPT_DAYS` | `30` | How long a consented transcript is kept |
+| `ECHO_ALLOW_ACTIVATION` | `0` | Only `1` lets an employee be activated **and** work. Leave it `0`: no employee is connected |
+| `ECHO_HTTPS`, `ECHO_ALLOWED_ORIGINS` | | `1` when Echo is reached over https (the cookie becomes Secure); extra https origins that may open the call socket and send changes. See [tailscale-https](docs/runbooks/tailscale-https.md) |
+| `ECHO_STUN_URLS`, `ECHO_TURN_URLS`, `ECHO_TURN_SECRET` | | Network servers for calls across networks. None by default |
+| `ECHO_LIVEKIT_URL`, `ECHO_LIVEKIT_API_KEY`, `ECHO_LIVEKIT_API_SECRET` | | A media server for larger calls. Not deployed |
+| `ECHO_SANDBOX_EXECUTABLES`, `ECHO_WORKSPACES` | none, `data/workspaces` | The programs a sandboxed command may run (full paths); where task workspaces are made |
+| `ECHO_GITHUB_TOKEN` | | A fine-grained read-only token for one repository (Metadata, Contents, Checks, Commit statuses: read). Nothing is fetched unless you press Refresh |
+| `ECHO_BACKUP_HOURS`, `ECHO_BACKUP_KEEP`, `ECHO_BACKUP_DIR` | `24`, `14`, `data/backups` | Scheduled backups |
 | `ECHO_ASR`, `ECHO_TTS`, `ECHO_VOICE_TRANSPORT` | `browser` | Speech recognition, voices and audio transport. Only `browser` exists. |
 
 ## Usage
@@ -198,7 +217,8 @@ The full description, the data model and how each requirement is met are in [doc
 - Assistant tokens are random, stored only as hashes, scoped, revocable, and rotated on refresh; reusing a refresh token revokes everything from that registration.
 - Reaching the server over Tailscale proves nothing: every call is authenticated.
 - Nothing leaves Echo without a person's approval. An approval is decided once and used once. Feature development and release each need their own human approval.
-- Text from outside (emails, tickets, meetings) is stored and shown as text. It is never interpreted as an instruction.
+- Text from outside (emails, tickets, attachments, meetings, repository documents) is stored and shown as text. It is never interpreted as an instruction. A ticket number or a `[SUP-n]` tag in a subject is not a credential: only a stored message reference from the same customer to the same mailbox continues a ticket.
+- Pages on other sites cannot make your browser change anything here, or open a call socket; a suspended account is out everywhere within a second.
 - The activity log, decision log and assistant audit cannot be changed or removed.
 - Audio is never recorded. A transcript exists only while everyone present agrees, is readable only by people who were there, and is removed after the retention period.
 - The support connector checks that its credentials belong to the support mailbox and refuses any other account.
@@ -261,12 +281,12 @@ Next, roughly in order:
 1. **Connect a model** through `intelligence.set_backend`, so agents reply, join calls and work on Autopilot.
 2. **Connect the support mailbox** by setting its credentials, then verify it against the real mailbox.
 3. **AiNanban's side of the link**, then testing from a real iPhone (including whether iOS accepts the Tailscale address over plain HTTP).
-4. **Group voice**: a self-hosted audio server (LiveKit) so several people can talk, plus local speech recognition and voices.
+4. **Group voice beyond a handful of people**: a self-hosted audio server (LiveKit) and TURN, checked with real devices ([the checklist](docs/runbooks/calls-and-media.md)), plus local speech recognition and voices.
 5. **Local models** stored on the NAS server, added to the model picker.
 6. **Describe each level and platform role**, then enforce them.
 7. **Run it on the Windows host**: double-click `Echo.bat` there once, then set up starting at boot.
 
-Known limits today: no agent answers; one person per voice call; browser speech recognition quality varies, and in Chrome the audio goes to Google; only one AiNanban registration is active at a time.
+Known limits today: no agent answers; call audio is browser to browser only (verified between two browsers on one computer, not on separate devices or across networks); obsolete AI speech can take up to about 0.8 s to stop in the browser; browser speech recognition quality varies, and in Chrome the audio goes to Google; only one AiNanban registration is active at a time.
 
 ## Contributing
 

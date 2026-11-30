@@ -18,6 +18,10 @@ def _approval(con: sqlite3.Connection, row: sqlite3.Row) -> dict:
     d["key"] = approval_key(d["id"])
     d["action_label"] = policy.APPROVAL_ACTIONS.get(d["action"], d["action"])
     d["class_label"] = policy.APPROVAL_CLASSES.get(d["approval_class"], d["approval_class"])
+    if d["revoked_at"]:
+        d["status"] = "revoked"
+    elif d["status"] == "approved" and d["expires_at"] and d["expires_at"] < now():
+        d["status"] = "expired"
     return d
 
 
@@ -47,8 +51,10 @@ def request(con: sqlite3.Connection, action: str, summary: str, details: str, re
     """Ask for an approval. `binding` is the exact target, parameters and limits it is for: it can then be used only for those, and `expires_minutes` ends it."""
     if action not in policy.APPROVAL_ACTIONS:
         raise Invalid(f"“{action}” is not a sensitive action. The ones that need approval are: {', '.join(policy.APPROVAL_ACTIONS)}.")
-    cur = con.execute("INSERT INTO approvals(action,summary,details,requested_by,task_id,requested_at,approval_class,ticket_id,binding,expires_at) VALUES(?,?,?,?,?,?,?,?,?,?)",
-                      (action, summary, details, requested_by, task_id, at or now(), policy.approval_class(action), ticket_id, _canonical(binding), now(expires_minutes) if expires_minutes else None))
+    from app.services import employee_service
+    cur = con.execute("INSERT INTO approvals(action,summary,details,requested_by,task_id,requested_at,approval_class,ticket_id,binding,expires_at,permission_version) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                      (action, summary, details, requested_by, task_id, at or now(), policy.approval_class(action), ticket_id, _canonical(binding), now(expires_minutes) if expires_minutes else None,
+                       employee_service.permission_version(con, requested_by)))
     approval = _approval(con, _raw(con, cur.lastrowid))
     activity_service.record(con, requested_by, "approval_requested", "approval", approval["id"],
                             f"{_name(con, requested_by)} asked to {_phrase(policy.APPROVAL_ACTIONS[action])}: {summary}", at=at)
@@ -97,19 +103,54 @@ def decide(con: sqlite3.Connection, aid: int, decision: str, note: str, decided_
     return approval
 
 
-def consume(con: sqlite3.Connection, aid: int, action: str, binding: dict | None = None) -> dict:
+def revoke(con: sqlite3.Connection, aid: int, by: str, note: str = "") -> dict:
+    """A person withdraws an approval that has not been used. From then on nothing can be done with it."""
+    asked = _raw(con, aid)
+    if org_kind(con, by) != "human":
+        raise Forbidden("Only a person can revoke an approval.")
+    if asked["status"] != "approved" or asked["consumed_at"] or asked["revoked_at"]:
+        raise Conflict("Only an approval that is still waiting to be used can be revoked.")
+    con.execute("UPDATE approvals SET revoked_at=?, revoked_by=?, note=CASE WHEN ?<>'' THEN ? ELSE note END WHERE id=?", (now(), by, note, note, aid))
+    activity_service.record_decision(con, by, "approval_revoked", "approval", aid, "revoked", note)
+    activity_service.record(con, by, "approval_revoked", "approval", aid, f"{_name(con, by)} revoked the approval: {asked['summary']}")
+    return get_approval(con, aid)
+
+
+def org_kind(con: sqlite3.Connection, pid: str) -> str | None:
+    row = con.execute("SELECT kind FROM people WHERE id=?", (pid,)).fetchone()
+    return row["kind"] if row else None
+
+
+def check_usable(con: sqlite3.Connection, approval: dict, by: str | None = None) -> None:
+    """Everything an approval is bound to, other than the action and the parameters: it was given to one requester, for the permissions they had then, and it is neither revoked, expired,
+    declined nor used. Raises with the reason."""
+    if approval["revoked_at"]:
+        raise Invalid("This approval was revoked, so it cannot be used.")
+    if approval["expires_at"] and approval["expires_at"] < now():
+        raise Invalid("This approval has expired. Ask again.")
+    if approval["status"] != "approved":
+        raise Invalid("This has not been approved, so it cannot go ahead.")
+    if approval["consumed_at"]:
+        raise Conflict("This approval was already used. Ask again if it needs to happen again.")
+    if by is not None and by != approval["requested_by"]:
+        raise Forbidden(f"This approval was given to {_name(con, approval['requested_by'])}. Nobody else can use it.")
+    if approval["permission_version"] is not None:
+        from app.services import employee_service
+        if employee_service.permission_version(con, approval["requested_by"]) != approval["permission_version"]:
+            raise Invalid("The requester's permissions changed after this was approved, so it no longer applies. Ask again.")
+
+
+def consume(con: sqlite3.Connection, aid: int, action: str, binding: dict | None = None, by: str | None = None) -> dict:
     """Carry out an approved action: allowed once, only for the action that was approved, and, when the approval names a target, parameters and limits,
-    only for exactly those, before it expires."""
+    only for exactly those, before it expires, and not after it was revoked. `by` is who is carrying it out: it must be who asked, and their permissions must be the ones they had
+    when it was approved."""
     approval = _approval(con, _raw(con, aid))
     if approval["binding"] and _canonical(binding) != approval["binding"]:
         raise Invalid("This approval is for a specific target and parameters, and what is being done now is not exactly that. Ask again for what is actually needed.")
-    if approval["expires_at"] and approval["expires_at"] < now():
-        raise Invalid("This approval has expired. Ask again.")
     if approval["action"] != action:
         raise Invalid(f"That approval is for “{approval['action_label']}”, not for this.")
-    if approval["status"] != "approved":
-        raise Invalid("This has not been approved, so it cannot go ahead.")
-    done = con.execute("UPDATE approvals SET consumed_at=? WHERE id=? AND status='approved' AND consumed_at IS NULL", (now(), aid)).rowcount
+    check_usable(con, approval, by)
+    done = con.execute("UPDATE approvals SET consumed_at=? WHERE id=? AND status='approved' AND consumed_at IS NULL AND revoked_at IS NULL", (now(), aid)).rowcount
     if not done:
         raise Conflict("This approval was already used. Ask again if it needs to happen again.")
     activity_service.record(con, approval["requested_by"], "approval_used", "approval", aid, f"The approved request was carried out: {approval['summary']}")

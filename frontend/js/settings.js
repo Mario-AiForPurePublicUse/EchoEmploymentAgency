@@ -1,4 +1,5 @@
 import { api } from "./api.js";
+import { forgetThisSession } from "./session.js";
 import { S, can, fullName, loadPeople, person } from "./state.js";
 import { $, $$, APPEARANCES, ago, appearance, dateTime, esc, newKey, setAppearance, skeleton, toast } from "./util.js";
 import { closeDialog, confirmDialog, openDialog } from "./dialog.js";
@@ -86,7 +87,7 @@ export async function mount(host) {
 
   function bind() {
     $("#pwBtn", host).onclick = changePassword;
-    $("#soBtn", host).onclick = async () => { try { await api("/logout", { method: "POST" }); } catch (_) { /* the page reloads either way */ } location.reload(); };
+    $("#soBtn", host).onclick = async () => { try { await api("/logout", { method: "POST" }); } catch (_) { /* the page reloads either way */ } await forgetThisSession(); location.reload(); };
     $$("[data-end]", host).forEach(b => b.onclick = async () => { try { await api(`/sessions/${b.dataset.end}`, { method: "DELETE" }); toast("Signed out."); await load(); } catch (err) { toast(err.message); } });
     const others = $("#endOthers", host);
     if (others) others.onclick = async () => { try { const r = await api("/sessions/end-others", { method: "POST" }); toast(`Signed out ${r.ended} other ${r.ended === 1 ? "session" : "sessions"}.`); await load(); } catch (err) { toast(err.message); } };

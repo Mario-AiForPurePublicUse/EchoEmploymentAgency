@@ -23,7 +23,7 @@ from app.core import config, policy
 from app.core.errors import Conflict, Forbidden, Invalid, NotFound
 from app.core.util import meeting_key, now, seconds_since
 from app.schemas.task import TaskIn
-from app.services import activity_service, approval_service, chat_service, org_service, task_service, thinking_service
+from app.services import activity_service, approval_service, chat_service, employee_service, job_service, org_service, task_service, thinking_service
 from app.voice import coordinator as coord
 from app.voice import layers, providers
 
@@ -124,8 +124,10 @@ def transcript_state(con: sqlite3.Connection, mid: int) -> dict:
             "audio_recorded": False, "note": "Audio is never recorded. Only a written transcript, and only with everyone's agreement."}
 
 
-def add_segment(con: sqlite3.Connection, mid: int, me: str, text: str, source: str = "speech", store: bool = True) -> dict:
-    """What a person said. It is kept only while the transcript is on, and it reaches the agents in the call either way."""
+def add_segment(con: sqlite3.Connection, mid: int, me: str, text: str, source: str = "speech", store: bool = True, final: bool = True) -> dict:
+    """What a person said. It is kept only while the transcript is on, and it reaches the agents in the call either way.
+    Only a final transcript of a person's own speech is acted on. A partial one (the recognizer may still change it) and anything marked synthesized (a voice reading out text, heard
+    again through a microphone) is neither stored nor routed: nobody is woken by it and no action can come from it."""
     row = _row(con, mid)
     if row["ended_at"]:
         raise Conflict("This meeting has ended.")
@@ -135,8 +137,10 @@ def add_segment(con: sqlite3.Connection, mid: int, me: str, text: str, source: s
     if not text or len(text) > MAX_SEGMENT:
         raise Invalid(f"What was said must be between 1 and {MAX_SEGMENT} characters.")
     state = transcript_state(con, mid)
-    stored = bool(store and source in ("speech", "agent") and state["active"])
     c = _coordinator(con, row)
+    if not final or source == "synthesized":
+        return {"stored": False, "transcript": state, "turn": c.turn, "woke": [], "clarify": None, "ignored": "partial" if not final else "synthesized"}
+    stored = bool(store and source in ("speech", "agent") and state["active"])
     turn = c.turn
     if stored:
         con.execute("INSERT INTO transcript_segments(meeting_id,person_id,at,text,source,turn) VALUES(?,?,?,?,?,?)", (mid, me, now(), text, source, turn))
@@ -177,6 +181,7 @@ def _coordinator(con: sqlite3.Connection, row: sqlite3.Row) -> coord.Coordinator
         perm = routing_service.permissions(con, f"call:{row['call_id']}", r["person_id"])
         present = r["lifecycle"] in policy.PRESENT_STATES
         agents.append(coord.Agent(r["person_id"], r["name"], coordinator=r["person_id"] == config.MANAGER, connected=r["state"] == "joined" and present, muted=bool(r["muted"]),
+                                  active=employee_service.is_working(con, r["person_id"]) and not job_service.channel_flag(con, r["person_id"], "voice", "stopped"),
                                   aliases=tuple(json.loads(r["aliases"] or "[]")) + ((r["job_title"],) if r["job_title"] else ()), may_speak=perm["speak"], may_act=perm["act"],
                                   revoked=perm["revoked"] or not present))
     c = COORDINATORS.get(row["id"])
@@ -189,7 +194,11 @@ def _coordinator(con: sqlite3.Connection, row: sqlite3.Row) -> coord.Coordinator
                 _emit(row["id"], c.disconnect(a.id), con)          # whatever it was saying stops, and the floor is free
             elif not known.connected and a.connected:
                 c.reconnect(a.id)
+            was_active, known.active = known.active, a.active
             known.muted, known.aliases = a.muted, a.aliases
+            if was_active and not a.active:
+                _emit(row["id"], c.disconnect(a.id), con)         # an employee who stopped being allowed to work is cut off mid-speech, like one who left
+                known.connected = a.connected                     # still in the call if it is, but `active` is false, so it can neither be woken nor speak
             known.may_speak, known.may_act = a.may_speak, a.may_act
             if a.revoked and not known.revoked:
                 _emit(row["id"], c.revoke(a.id), con)
@@ -197,8 +206,26 @@ def _coordinator(con: sqlite3.Connection, row: sqlite3.Row) -> coord.Coordinator
     return c
 
 
+def cut_off_everyone(con: sqlite3.Connection) -> list[str]:
+    """The emergency stop reached the voice: bring every live meeting's coordinator up to date now, so anyone who is speaking is cut off and no answer waits to be said.
+    Returns who was cut off."""
+    cut = []
+    for mid, c in list(COORDINATORS.items()):
+        speaking = c.floor if c.floor in c.agents else None
+        row = con.execute("SELECT * FROM meetings WHERE id=?", (mid,)).fetchone()
+        if row is not None:
+            _coordinator(con, row)
+        if speaking and c.floor != speaking:
+            cut.append(speaking)
+        if row is not None:
+            _after_floor_change(con, row)
+    return cut
+
+
 def revoke_everywhere(con: sqlite3.Connection, person: str) -> None:
     """An employee lost access (suspended, retired): cut them off in every live meeting at once, so nothing they were saying is heard and late audio is refused."""
+    from app.services import media_service
+    media_service.revoke_everywhere(con, person, "access withdrawn")
     for mid, c in COORDINATORS.items():
         if person in c.agents:
             _emit(mid, c.revoke(person), con)
@@ -242,8 +269,154 @@ def set_muted(con: sqlite3.Connection, mid: int, me: str, muted: bool) -> dict:
     row = _row(con, mid)
     if not _in_call(con, mid, me, joined=True):
         raise Forbidden("Only someone in the call can mute themselves.")
+    if not muted and con.execute("SELECT moderated FROM call_participants WHERE call_id=? AND person_id=?", (row["call_id"], me)).fetchone()["moderated"]:
+        raise Forbidden("A moderator muted you, so only a moderator can unmute you.")
     con.execute("UPDATE call_participants SET muted=? WHERE call_id=? AND person_id=?", (int(muted), row["call_id"], me))
+    _after_floor_change(con, row)
     return {"muted": muted}
+
+
+# --- the speaking floor: who can see it, who can change it ---------------------------------------------------
+
+def _moderator(con: sqlite3.Connection, row: sqlite3.Row, me: str) -> None:
+    from app.services import call_service
+    call_service._may_run(con, con.execute("SELECT * FROM calls WHERE id=?", (row["call_id"],)).fetchone(), me)
+
+
+def _live(con: sqlite3.Connection, mid: int) -> sqlite3.Row:
+    row = _row(con, mid)
+    if row["ended_at"]:
+        raise Conflict("This meeting has ended.")
+    return row
+
+
+def _after_floor_change(con: sqlite3.Connection, row: sqlite3.Row) -> None:
+    """The floor, or someone's right to speak, changed: the media layer is told now, so a voice that lost the floor is silenced at the server and its older credentials stop matching."""
+    from app.services import media_service
+    media_service.sync_publishers(con, row["call_id"])
+
+
+def live_floors(con: sqlite3.Connection) -> list[dict]:
+    """Every call running now: who has the floor, who is waiting or asked, and who may speak. For the administrator's overview."""
+    out = []
+    for row in con.execute("SELECT * FROM meetings WHERE ended_at IS NULL").fetchall():
+        c = _coordinator(con, row)
+        out.append({"meeting_id": row["id"], "call_id": row["call_id"], "channel_id": row["channel_id"], **c.view(),
+                    "agents": [{"id": a.id, "may_speak": a.may_speak, "active": a.active, "connected": a.connected, "muted": a.muted, "revoked": a.revoked} for a in c.agents.values()]})
+    return out
+
+
+def floor_state(con: sqlite3.Connection, mid: int, me: str) -> dict:
+    """Who has the floor, how long they may keep it, who is waiting, who asked, and who may speak at all. Anyone who may see the meeting may look."""
+    row = _row(con, mid)
+    _see(con, row, me)
+    c = _coordinator(con, row)
+    _emit(mid, c.tick(), con)
+    agents = [{"id": a.id, "name": a.name, "may_speak": a.may_speak, "active": a.active, "connected": a.connected, "muted": a.muted, "revoked": a.revoked} for a in c.agents.values()]
+    try:
+        _moderator(con, row, me)
+        moderator = True
+    except Forbidden:
+        moderator = False
+    return {**c.view(), "agents": agents, "moderator": moderator, "ended": bool(row["ended_at"])}
+
+
+def request_floor(con: sqlite3.Connection, mid: int, me: str) -> dict:
+    """Raise a hand. Only for oneself, and only from inside the call."""
+    row = _live(con, mid)
+    if not _in_call(con, mid, me, joined=True):
+        raise Forbidden("Only someone who has joined the call can ask for the floor.")
+    actions = _coordinator(con, row).request_floor(me)
+    activity_service.record(con, me, "floor_requested", "meeting", mid, f"{_name(con, me)} asked for the floor in {meeting_key(mid)}.")
+    return {"requested": True, "actions": actions}
+
+
+def grant_floor(con: sqlite3.Connection, mid: int, by: str, agent: str) -> list[dict]:
+    """A moderator lets an agent speak in this call. An answer it already prepared for the current turn goes into the queue."""
+    from app.services import routing_service
+    row = _live(con, mid)
+    _moderator(con, row, by)
+    if _human(con, agent) or not _in_call(con, mid, agent):
+        raise Invalid(f"{_name(con, agent)} is not an agent in this call.")
+    routing_service.set_permissions(con, by, f"call:{row['call_id']}", agent, speak=True)
+    c = _coordinator(con, row)
+    c.clear_requests(agent)
+    actions = c.grant_speak(agent)
+    _emit(mid, actions, con)
+    _after_floor_change(con, row)
+    activity_service.record(con, by, "floor_granted", "meeting", mid, f"{_name(con, by)} let {_name(con, agent)} speak in {meeting_key(mid)}.")
+    return actions
+
+
+def revoke_floor(con: sqlite3.Connection, mid: int, by: str, agent: str) -> list[dict]:
+    from app.services import routing_service
+    row = _live(con, mid)
+    _moderator(con, row, by)
+    if _human(con, agent) or not _in_call(con, mid, agent):
+        raise Invalid(f"{_name(con, agent)} is not an agent in this call.")
+    routing_service.set_permissions(con, by, f"call:{row['call_id']}", agent, speak=False)
+    actions = _coordinator(con, row).revoke_floor(agent)
+    _emit(mid, actions, con)
+    for a in actions:
+        if a["do"] == "cancel":
+            layers.direct.cancel(mid, a["agent"], _coordinator(con, row).turn)
+    _after_floor_change(con, row)
+    activity_service.record(con, by, "floor_revoked", "meeting", mid, f"{_name(con, by)} stopped {_name(con, agent)} speaking in {meeting_key(mid)}.")
+    return actions
+
+
+def invite_to_speak(con: sqlite3.Connection, mid: int, by: str, agent: str) -> list[dict]:
+    """A moderator asks an agent to contribute. It is woken like anyone invited; it may still not speak unless it is allowed to."""
+    row = _live(con, mid)
+    _moderator(con, row, by)
+    c = _coordinator(con, row)
+    actions = c.invite(agent)
+    if actions:
+        intelligence.get_backend().on_meeting_event(con, view(con, row), {"type": "attention", "agent": agent, "turn": c.turn, "by": by})
+    activity_service.record(con, by, "floor_invited", "meeting", mid, f"{_name(con, by)} invited {_name(con, agent)} to speak in {meeting_key(mid)}.")
+    return actions
+
+
+def interrupt_speaker(con: sqlite3.Connection, mid: int, by: str) -> list[dict]:
+    """Cut off the AI voice that is speaking, and everything waiting behind it."""
+    row = _live(con, mid)
+    _moderator(con, row, by)
+    c = _coordinator(con, row)
+    actions = c.interrupt()
+    _emit(mid, actions, con)
+    for a in actions:
+        if a["do"] == "cancel":
+            layers.direct.cancel(mid, a["agent"], c.turn)
+    _after_floor_change(con, row)
+    activity_service.record(con, by, "floor_interrupted", "meeting", mid, f"{_name(con, by)} interrupted the speaker in {meeting_key(mid)}.")
+    return actions
+
+
+def clear_requests(con: sqlite3.Connection, mid: int, by: str) -> int:
+    row = _live(con, mid)
+    _moderator(con, row, by)
+    return _coordinator(con, row).clear_requests()
+
+
+def moderate(con: sqlite3.Connection, mid: int, by: str, person: str, action: str) -> dict:
+    """Mute or unmute someone for everyone, or remove them from the call. A person muted this way cannot unmute themselves."""
+    from app.services import call_service
+    row = _live(con, mid)
+    _moderator(con, row, by)
+    if action in ("mute", "unmute"):
+        if not _in_call(con, mid, person):
+            raise Invalid(f"{_name(con, person)} is not in this call.")
+        con.execute("UPDATE call_participants SET muted=?, moderated=? WHERE call_id=? AND person_id=?", (int(action == "mute"), int(action == "mute"), row["call_id"], person))
+        _after_floor_change(con, row)
+        if action == "mute" and not _human(con, person):
+            _emit(mid, _coordinator(con, row).revoke_floor(person), con)
+        activity_service.record(con, by, "call_moderated", "meeting", mid, f"{_name(con, by)} {action}d {_name(con, person)} in {meeting_key(mid)}.")
+        return {"person": person, "muted": action == "mute"}
+    if action == "remove":
+        call_service.remove(con, row["call_id"], by, person)               # also ends the person's media credentials
+        _coordinator(con, row)
+        return {"person": person, "removed": True}
+    raise Invalid("Choose mute, unmute or remove.")
 
 
 def human_speaking(con: sqlite3.Connection, mid: int, me: str) -> dict:

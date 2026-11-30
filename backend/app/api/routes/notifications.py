@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Body, Depends
+from fastapi import APIRouter, Body, Depends, Request
 
 from app.api.deps import current_user
 from app.core import policy
@@ -32,3 +32,23 @@ def set_prefs(body: dict = Body(...), user: dict = Depends(current_user)):
     with connect() as con:
         return notes.set_prefs(con, user["person_id"], body.get("product_id"), muted_kinds=body.get("muted_kinds"), min_urgency=body.get("min_urgency"),
                                quiet_start=body.get("quiet_start"), quiet_end=body.get("quiet_end"))
+
+
+@router.get("/notifications/push")
+def push_status(user: dict = Depends(current_user)):
+    """Whether this person has devices registered for push, and why nothing is sent yet."""
+    with connect() as con:
+        return notes.push_status(con, user["person_id"])
+
+
+@router.post("/notifications/push/subscribe", status_code=201)
+def push_subscribe(request: Request, body: dict = Body(...), user: dict = Depends(current_user)):
+    keys = body.get("keys") or {}
+    with connect() as con:
+        return notes.subscribe(con, user["person_id"], str(body.get("endpoint", "")), str(keys.get("p256dh", "")), str(keys.get("auth", "")), request.headers.get("user-agent", ""))
+
+
+@router.post("/notifications/push/unsubscribe")
+def push_unsubscribe(body: dict = Body(...), user: dict = Depends(current_user)):
+    with connect() as con:
+        return {"removed": notes.unsubscribe(con, user["person_id"], str(body.get("endpoint", "")))}

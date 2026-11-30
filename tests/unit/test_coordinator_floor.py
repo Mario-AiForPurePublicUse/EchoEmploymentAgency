@@ -112,14 +112,13 @@ class HumanPriority(unittest.TestCase):
         c.start_speaking("kay")
         self.assertFalse(c.is_current("ana", token))
 
-    def test_agents_cannot_drive_each_other_without_a_person(self):
+    def test_agents_cannot_wake_each_other_by_speaking_a_name(self):
         c, _ = room(max_chain=2)
         c.hear("kay", "Ana, status?")
         c.propose("ana", "Bo should check the risks first.", c.turn)
-        c.hear("ana", "Bo should check the risks first.", human=False)
+        self.assertEqual(c.hear("ana", "Bo, please check the risks first.", human=False), [{"do": "drop", "agent": "ana", "reason": "an employee cannot wake another by speaking its name"}])
         c.finished("ana")
-        c.propose("bo", "The risks look low overall.", c.turn)
-        c.hear("bo", "Ana, does that match what you saw?", human=False)
-        c.finished("bo")
-        self.assertEqual(c.chain, 2)
-        self.assertEqual(c.hear("pm", "Ana, one more question?", human=False)[0]["do"], "drop")
+        self.assertEqual([a["do"] for a in c.hear("bo", "Ana, does that match what you saw?", human=False)], ["drop"])
+        self.assertEqual(c.hear("pm", "Ana and Bo, one more question?", human=False)[0]["do"], "drop")
+        self.assertEqual(c.hear("ana", "I think the plan is fine.", human=False), [])                     # saying nothing about anyone wakes nobody either
+        self.assertEqual(list(c.woken), ["ana"])                                                           # only the one the person addressed was ever woken

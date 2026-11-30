@@ -4,7 +4,7 @@ from app.api.deps import current_user, requires
 from app.core import policy
 from app.core.errors import Forbidden
 from app.db.session import connect
-from app.services import ack_service, product_service as products, ticket_service
+from app.services import ack_service, product_service as products, repo_service, ticket_service
 
 router = APIRouter()
 PRODUCTS = "Only the administrator can manage products."
@@ -192,3 +192,71 @@ def assign_ticket(tid: int, body: dict = Body(...), user: dict = Depends(current
 def ticket_priority(tid: int, body: dict = Body(...), user: dict = Depends(current_user)):
     with connect() as con:
         return ticket_service.set_priority(con, tid, str(body.get("priority", "")), user["person_id"])
+
+
+@router.post("/tickets/{tid}/review", dependencies=[manage])
+def resolve_review(tid: int, body: dict = Body(...), user: dict = Depends(current_user)):
+    """A person decides about a message that was held because it claimed to continue a ticket it could not prove it belonged to: keep it apart, or add it to that ticket."""
+    with connect() as con:
+        return ticket_service.resolve_review(con, tid, user["person_id"], str(body.get("action", "")), body.get("into"))
+
+
+# --- the product's repository, read-only ---------------------------------------------------------------------------------
+
+@router.get("/products/{pid}/repository")
+def repository(pid: str, user: dict = Depends(current_user)):
+    """Where the repository is, when and at which commit it was last read, and what its own documents say: unavailable, stale, reported or verified, kept apart."""
+    with connect() as con:
+        _see(con, user, pid)
+        return repo_service.facts(con, pid)
+
+
+@router.post("/products/{pid}/repository/sources", status_code=201, dependencies=[manage])
+def add_source(pid: str, body: dict = Body(...), user: dict = Depends(current_user)):
+    with connect() as con:
+        _see(con, user, pid)
+        return repo_service.add_source(con, user["person_id"], pid, str(body.get("owner_repo", "")), str(body.get("branch", "main")))
+
+
+@router.post("/products/{pid}/repository/sources/{sid}/refresh", dependencies=[manage])
+def refresh_source(pid: str, sid: int, user: dict = Depends(current_user)):
+    """Read it now. This is the only thing that ever contacts GitHub, and only when a person asks."""
+    with connect() as con:
+        _see(con, user, pid)
+        if not any(s["id"] == sid for s in repo_service.sources(con, pid)):
+            raise Forbidden("That repository does not belong to this product.")
+        return repo_service.refresh(con, user["person_id"], sid)
+
+
+@router.delete("/products/{pid}/repository/sources/{sid}", dependencies=[manage])
+def remove_source(pid: str, sid: int, user: dict = Depends(current_user)):
+    with connect() as con:
+        _see(con, user, pid)
+        if not any(s["id"] == sid for s in repo_service.sources(con, pid)):
+            raise Forbidden("That repository does not belong to this product.")
+        repo_service.remove_source(con, user["person_id"], sid)
+        return {"ok": True}
+
+
+@router.get("/products/{pid}/repository/imports")
+def imports(pid: str, state: str | None = None, user: dict = Depends(current_user)):
+    with connect() as con:
+        _see(con, user, pid)
+        return {"items": repo_service.imports(con, pid, state)}
+
+
+@router.post("/products/{pid}/repository/imports", status_code=201, dependencies=[manage])
+def import_document(pid: str, body: dict = Body(...), user: dict = Depends(current_user)):
+    """A document from a local file or a paste. It is read and compared, and waits for review; nothing in it is run."""
+    with connect() as con:
+        _see(con, user, pid)
+        return repo_service.import_text(con, user["person_id"], pid, str(body.get("kind", "")), str(body.get("text", "")), origin="a local file or paste")
+
+
+@router.post("/products/{pid}/repository/imports/{iid}/review", dependencies=[manage])
+def review_import(pid: str, iid: int, body: dict = Body(...), user: dict = Depends(current_user)):
+    with connect() as con:
+        _see(con, user, pid)
+        if repo_service.get_import(con, iid)["product_id"] != pid:
+            raise Forbidden("That import does not belong to this product.")
+        return repo_service.review(con, user["person_id"], iid, bool(body.get("accept")), str(body.get("note", "")), bool(body.get("acknowledge_lost_ids")))

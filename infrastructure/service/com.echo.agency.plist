@@ -1,6 +1,9 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<!-- Keeps Echo running on a Mac, started at login and restarted if it stops. A template: nothing here is installed by Echo.
+<!-- Keeps Echo running on a Mac, started at login. A template: nothing here is installed by Echo.
+     Restarts are bounded twice over. The launcher's --supervise restarts a server that stopped after working, at most 5 times in 10 minutes with growing pauses, never restarts
+     one that failed to start, and when it gives up it exits with 0 and leaves data/crash-loop.json, so launchd does not start the loop again (it restarts only after a failure).
+     launchd itself waits at least 30 seconds between starts (ThrottleInterval). After a crash loop: read the log, fix, then run Echo.command start --reset-crash-loop.
      Replace /PATH/TO/Echo-Employment-Agency with the real folder, copy this file to ~/Library/LaunchAgents/, then run:
        launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.echo.agency.plist
      To stop it:  launchctl bootout gui/$(id -u) ~/Library/LaunchAgents/com.echo.agency.plist -->
@@ -11,11 +14,12 @@
   <array>
     <string>/usr/bin/env</string><string>python3</string>
     <string>/PATH/TO/Echo-Employment-Agency/scripts/echo.py</string>
-    <string>start</string><string>--host</string><string>tailscale</string>
+    <string>start</string><string>--host</string><string>tailscale</string><string>--supervise</string>
   </array>
   <key>WorkingDirectory</key><string>/PATH/TO/Echo-Employment-Agency</string>
   <key>RunAtLoad</key><true/>
-  <key>KeepAlive</key><true/>
+  <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
+  <key>ThrottleInterval</key><integer>30</integer>
   <key>StandardOutPath</key><string>/PATH/TO/Echo-Employment-Agency/data/echo.log</string>
   <key>StandardErrorPath</key><string>/PATH/TO/Echo-Employment-Agency/data/echo.log</string>
 </dict>

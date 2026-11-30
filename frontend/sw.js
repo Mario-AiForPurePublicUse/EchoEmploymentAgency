@@ -37,6 +37,8 @@ const ASSETS = [
   "js/product.js",
   "js/profile.js",
   "js/room.js",
+  "js/rtc.js",
+  "js/session.js",
   "js/settings.js",
   "js/shell.js",
   "js/state.js",
@@ -56,6 +58,21 @@ self.addEventListener("install", event => {
 
 self.addEventListener("activate", event => {
   event.waitUntil(caches.keys().then(names => Promise.all(names.filter(n => n.startsWith("echo-static-") && n !== CACHE).map(n => caches.delete(n)))).then(() => self.clients.claim()));
+});
+
+/* A push says only that something of a kind is waiting (the server decides that: notification_service.push_payload). Nothing else is shown, and tapping it opens Echo, where the
+   person signs in to read it. A push that carries anything beyond these four plain fields is ignored. */
+self.addEventListener("push", event => {
+  let data = {};
+  try { data = event.data ? event.data.json() : {}; } catch (_) { data = {}; }
+  const title = typeof data.title === "string" ? data.title.slice(0, 60) : "Echo";
+  const body = typeof data.body === "string" ? data.body.slice(0, 120) : "Open Echo to read it.";
+  event.waitUntil(self.registration.showNotification(title, { body, tag: typeof data.tag === "string" ? data.tag.slice(0, 40) : "echo", data: { url: "./#notifications" } }));
+});
+
+self.addEventListener("notificationclick", event => {
+  event.notification.close();
+  event.waitUntil(self.clients.matchAll({ type: "window" }).then(all => (all.length ? all[0].focus() : self.clients.openWindow("./#notifications"))));
 });
 
 self.addEventListener("fetch", event => {

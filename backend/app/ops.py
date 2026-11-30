@@ -31,7 +31,8 @@ def location_warnings(path: Path | None = None) -> list[str]:
 
 
 def _connect(path: Path, readonly: bool = False) -> sqlite3.Connection:
-    con = sqlite3.connect(f"file:{path.as_posix()}?mode=ro", uri=True, timeout=10) if readonly else sqlite3.connect(path, timeout=10)
+    # A read-only open needs a proper file URI: "file:///C:/Users/..." on Windows, with spaces and non-ASCII characters percent-encoded.
+    con = sqlite3.connect(f"{Path(path).resolve().as_uri()}?mode=ro", uri=True, timeout=10) if readonly else sqlite3.connect(path, timeout=10)
     con.row_factory = sqlite3.Row
     return con
 
@@ -183,6 +184,13 @@ def health(con: sqlite3.Connection, mail_status: dict | None = None) -> dict:
         checks.append(_check("Backup", not late, "No backup has been made yet." if not lastb else f"Last backup {int(seconds_since(lastb) // 3600)} h ago.", "warn"))
     else:
         checks.append(_check("Backup", True, "Scheduled backups are off (ECHO_BACKUP_HOURS=0).", "warn"))
+    crash = config.DB_PATH.parent / "crash-loop.json"
+    checks.append(_check("Server restarts", not crash.exists(), "No crash loop recorded." if not crash.exists() else
+                         f"Echo stopped itself after repeated crashes ({crash.read_text(encoding='utf-8')[:200]}). Fix what its log says, then run Echo.command start --reset-crash-loop."))
+    import importlib.util
+    sockets = any(importlib.util.find_spec(m) for m in ("websockets", "wsproto"))
+    checks.append(_check("Call audio", sockets, "The WebSocket package is installed, so people in a call can set up audio between them." if sockets else
+                         "The websockets package is not installed, so people in a call cannot connect their audio. Run Echo.command setup (Windows: Echo.bat setup).", "warn"))
     if mail_status is not None:
         checks.append(_check("Support mailbox", mail_status.get("connected", False), "Connected." if mail_status.get("connected") else f"Not connected: {mail_status.get('problem', '')}", "warn"))
     failed = [c for c in checks if c["severity"] == "fail"]

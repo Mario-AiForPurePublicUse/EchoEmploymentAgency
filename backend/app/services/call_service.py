@@ -47,6 +47,8 @@ def _minutes(seconds: float) -> str:
 
 
 def _end(con: sqlite3.Connection, row: sqlite3.Row, reason: str) -> None:
+    from app.services import media_service
+    media_service.revoke_call(con, row["id"], "the call ended")
     stamp = now()
     con.execute("UPDATE calls SET ended_at=?, end_reason=? WHERE id=? AND ended_at IS NULL", (stamp, reason, row["id"]))
     con.execute("UPDATE call_participants SET state='left', left_at=? WHERE call_id=? AND state='joined'", (stamp, row["id"]))
@@ -168,6 +170,8 @@ def leave(con: sqlite3.Connection, call_id: int, me: str) -> dict:
     if row["ended_at"] is not None:
         return _call(con, row)
     con.execute("UPDATE call_participants SET state='left', left_at=? WHERE call_id=? AND person_id=? AND state='joined'", (now(), call_id, me))
+    from app.services import media_service
+    media_service.revoke(con, call_id, me, "left the call")
     left = con.execute("""SELECT 1 FROM call_participants cp JOIN people p ON p.id=cp.person_id
                           WHERE cp.call_id=? AND cp.state='joined' AND p.kind='human'""", (call_id,)).fetchone()
     if left is None:
@@ -244,6 +248,8 @@ def remove(con: sqlite3.Connection, call_id: int, by: str, person: str) -> dict:
     if not con.execute("SELECT 1 FROM call_participants WHERE call_id=? AND person_id=? AND state IN ('invited','joined')", (call_id, person)).fetchone():
         raise Invalid(f"{org_service.get_person(con, person)['name']} is not in this call.")
     con.execute("UPDATE call_participants SET state='removed', left_at=? WHERE call_id=? AND person_id=?", (now(), call_id, person))
+    from app.services import media_service
+    media_service.revoke(con, call_id, person, "removed from the call")
     activity_service.record(con, by, "call_removed", "call", call_id, f"{org_service.get_person(con, by)['name']} removed {org_service.get_person(con, person)['name']} from the call.")
     return _call(con, _row(con, call_id))
 

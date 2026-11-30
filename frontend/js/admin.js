@@ -5,7 +5,7 @@ import { ask, pill } from "./forms.js";
 import { confirmDialog, openDialog, closeDialog } from "./dialog.js";
 import { openWizard } from "./onboard.js";
 
-const TABS = [["overview", "Overview"], ["employees", "Employees"], ["computing", "Computing"], ["models", "Models"], ["work", "Work"], ["products", "Products"], ["knowledge", "Knowledge"], ["security", "Security"]];
+const TABS = [["overview", "Overview"], ["employees", "Employees"], ["computing", "Computing"], ["models", "Models"], ["work", "Work"], ["products", "Products"], ["costs", "Costs"], ["access", "Access"], ["knowledge", "Knowledge"], ["security", "Security"]];
 const LIFE = { draft: "st-cancelled", awaiting_qualification: "st-todo", awaiting_approval: "st-todo", approved: "st-review", active: "st-completed", paused: "st-active", maintenance: "st-active", suspended: "st-blocked", retired: "st-cancelled" };
 const STATUS = { simulated: "st-waiting", blocked: "st-blocked", unavailable: "st-blocked", busy: "st-active", available: "st-completed", configured: "st-todo" };
 const JOB = { queued: "st-todo", running: "st-active", awaiting_approval: "st-waiting", succeeded: "st-completed", failed: "st-blocked", cancelled: "st-cancelled", dead: "st-blocked", uncertain: "st-blocked" };
@@ -75,14 +75,31 @@ export async function mount(host) {
       ${d.security.length ? `<ul class="feed logs">${d.security.map(a => `<li><span class="what">${esc(a.text)}</span><span class="when">${esc(dateTime(a.at))}</span></li>`).join("")}</ul>` : `<p class="empty">Nothing yet.</p>`}</section>
     <section class="ucard"><h2>Signed-in sessions</h2><ul class="sess">${d.sessions.map(s => `<li><div><b>${esc(s.agent || "A browser")}</b> <span class="muted small">${esc(s.user_login)} · ${esc(s.address)} · last active ${esc(ago(s.last_seen))}</span></div></li>`).join("")}</ul></section>`;
 
-  const VIEW = { overview, employees, computing, models, work, products, knowledge, security };
+  const micro = n => (n / 1e6).toFixed(4);
+  const costs = d => `<section class="ucard"><h2>Spending</h2><p class="sub">Nothing paid happens in this release: no paid provider is connected. These are the controls that must exist first. Each kind of figure stays on its own: a hold is not a cost, an estimate is not a report, and only an invoice you entered is invoiced.</p>
+      <dl class="facts wide">${Object.entries(d.costs.kinds_micro).map(([k, n]) => `<dt>${esc(k[0].toUpperCase() + k.slice(1))}</dt><dd>${micro(n)}</dd>`).join("")}<dt>Open holds</dt><dd>${d.costs.open_reservations}</dd></dl>
+      ${d.costs.paid_employees_without_an_approved_price.length ? `<p class="muted small">Employees on a paid provider with no approved price: ${d.costs.paid_employees_without_an_approved_price.map(p => `${esc(p.provider)} ${esc(p.model || "")}`).join(", ")}. They cannot spend.</p>` : ""}</section>
+    <section class="ucard"><div class="th"><h2>Budgets</h2><button class="btn quiet" id="addBudget" type="button">Set a Budget</button></div>${d.costs.budgets.length ? `<table class="htable"><thead><tr><th>For</th><th>Period</th><th>Limit</th><th>Used or held</th></tr></thead><tbody>${d.costs.budgets.map(b => `<tr><td>${esc(b.scope)}${b.scope_id ? ` · ${esc(b.scope_id)}` : ""}</td><td>${esc(b.period)}</td><td>${micro(b.limit_micro)} ${esc(b.currency)}</td><td>${micro(b.used_micro)}</td></tr>`).join("")}</tbody></table>` : `<p class="empty">No budget is set, so no paid work can start.</p>`}</section>
+    <section class="ucard"><div class="th"><h2>Prices</h2><button class="btn quiet" id="addPrice" type="button">Record a Price</button></div><p class="sub">A price counts only after a person approves it, and only while that check is recent (90 days).</p>${d.costs.prices.length ? `<table class="htable"><thead><tr><th>Provider</th><th>Model</th><th>Per million tokens (in / out)</th><th>From</th><th>Source</th><th></th></tr></thead><tbody>${d.costs.prices.map(p => `<tr><td>${esc(p.provider)}</td><td>${esc(p.model)}</td><td>${micro(p.input_micro)} / ${micro(p.output_micro)} ${esc(p.currency)}</td><td>${esc(p.effective_from.slice(0, 10))}</td><td class="muted small">${esc(p.source)}</td><td>${p.approved_by ? pill(`Approved ${esc((p.verified_at || "").slice(0, 10))}`, "st-completed") : `<button class="btn quiet" data-approve-price="${p.id}" type="button">Approve</button>`}</td></tr>`).join("")}</tbody></table>` : `<p class="empty">No price is recorded.</p>`}</section>`;
+  const access = d => `<section class="ucard"><h2>Accounts</h2><p class="sub">Suspending an account ends all its sessions at once, closes its open call connections and revokes its media credentials. It cannot be done to yourself or to the last administrator.</p>
+      <table class="htable"><tbody>${d.accounts.map(a => `<tr><td><b>${esc(a.name)}</b> <span class="muted small">${esc(a.login)} · ${esc(a.role)}</span></td><td>${a.suspended ? pill("Suspended", "st-blocked") : pill("Active", "st-completed")}</td><td>${a.suspended ? `<button class="btn quiet" data-resume-account="${esc(a.login)}" type="button">Let It Sign In</button>` : `<button class="btn quiet" data-suspend-account="${esc(a.login)}" type="button">Suspend</button>`}</td></tr>`).join("")}</tbody></table></section>
+    <section class="ucard"><h2>Calls and audio</h2><p>${esc(d.media.note)}</p><p class="muted small">${d.health.checks.filter(c => c.name === "Call audio").map(c => esc(c.detail)).join("")}</p></section>
+    <section class="ucard"><h2>Running commands (sandbox)</h2>${d.sandbox.available ? `<p>${pill("A verified boundary exists", "st-completed")} provider: ${esc(d.sandbox.provider)}.</p><ul class="plain">${d.sandbox.guarantees.map(g => `<li>${esc(g)}</li>`).join("")}</ul><p class="muted small">Limits: ${d.sandbox.limits.map(esc).join("; ")}.</p>
+        <p class="muted small">Approved programs: ${d.sandbox.executables.length ? d.sandbox.executables.map(e => `<code>${esc(e)}</code>`).join(", ") : "none, so nothing can run. Set ECHO_SANDBOX_EXECUTABLES to decide."}</p>` : `<p>${pill("Switched off", "st-blocked")} ${esc(d.sandbox.reason)}</p>`}
+      ${d.sandbox.runs.length ? `<h3>Recent runs</h3><ul class="plain">${d.sandbox.runs.map(r => `<li>${esc(r.state)} · ${esc(r.started_at.slice(0, 16))} · <code>${esc(r.command.join(" ").slice(0, 100))}</code>${r.violations.length ? ` <span class="muted small">${esc(r.violations.join("; "))}</span>` : ""}</li>`).join("")}</ul>` : ""}</section>
+    <section class="ucard"><h2>Repositories</h2><p class="sub">Read-only. Nothing is fetched until a person presses Refresh on a product.</p>${d.repositories.map(r => `<h3>${esc(r.name)}</h3>${r.sources.length ? `<ul class="plain">${r.sources.map(s => `<li><code>${esc(s.owner_repo)}</code> ${pill(s.freshness.state, s.freshness.state === "current" ? "st-completed" : "st-blocked")} <span class="muted small">${esc(s.freshness.why)}</span></li>`).join("")}</ul>` : `<p class="muted small">No repository registered.</p>`}`).join("")}</section>
+    <section class="ucard"><h2>Support attachments</h2><p class="muted small">${d.attachments.stored} kept, ${d.attachments.quarantined} waiting in quarantine, ${d.attachments.rejected} refused. A kept file is not scanned by an antivirus engine; the built-in check covers type, structure and limits.</p></section>`;
+  const VIEW = { overview, employees, computing, models, work, products, costs, access, knowledge, security };
 
   async function load() {
     if (dead) return;
     try {
       const [overviewData, registry] = await Promise.all([api("/admin/overview"), api("/registry/models")]);
       data = { ...overviewData, registry: registry.items, storage: registry.storage };
-      $("#aLede", host).textContent = `${data.employees.length} employees, ${data.resources.length} computing resources, ${data.registry.length} models. ${data.health.ok ? "All checks pass." : `${data.health.failed.length} check${data.health.failed.length === 1 ? "" : "s"} failing.`}`;
+      const stop = $("#eStop", host), on = data.jobs.stopped;
+      stop.textContent = on ? "Resume After Emergency Stop" : "Emergency Stop";
+      stop.className = on ? "btn" : "btn danger";
+      $("#aLede", host).textContent = `${on ? "EMERGENCY STOP IS ON. " : ""}${data.employees.length} employees, ${data.resources.length} computing resources, ${data.registry.length} models. ${data.health.ok ? "All checks pass." : `${data.health.failed.length} check${data.health.failed.length === 1 ? "" : "s"} failing.`}`;
       $("#aBody", host).innerHTML = VIEW[tab](data);
       bind();
       if (tab === "knowledge") loadProposed();
@@ -107,6 +124,16 @@ export async function mount(host) {
     on("#newEmp", () => openWizard(() => load()));
     $$("[data-emp]", host).forEach(b => b.onclick = () => manageEmployee(b.dataset.emp));
     on("#addDev", addDevice);
+    on("#addBudget", async () => { const v = await ask("Set a Budget", [{ name: "scope", label: "For", type: "select", required: true, options: [["organization", "The whole organization"], ["product", "One product"], ["employee", "One employee"], ["task", "One task"]] }, { name: "scope_id", label: "Which one (not needed for the organization)", hint: "A product id, an employee id or a task number." },
+      { name: "currency", label: "Currency", required: true, value: "USD" }, { name: "amount", label: "Limit, in whole currency units", type: "number", required: true }, { name: "period", label: "Over", type: "select", options: [["total", "All time"], ["month", "A month"], ["day", "A day"]] }], { ok: "Set It" });
+      if (v) act(() => api("/admin/budgets", { method: "POST", body: { scope: v.scope, scope_id: v.scope_id || "", currency: v.currency, limit_micro: Math.round(Number(v.amount) * 1e6), period: v.period || "total" } }), "Budget set."); });
+    on("#addPrice", async () => { const v = await ask("Record a Price", [{ name: "provider", label: "Provider", required: true, placeholder: "anthropic" }, { name: "model", label: "Model", required: true }, { name: "currency", label: "Currency", required: true, value: "USD" },
+      { name: "input", label: "Per million input tokens", type: "number", required: true }, { name: "output", label: "Per million output tokens", type: "number", required: true }, { name: "effective_from", label: "Takes effect on (date)", required: true, placeholder: "2026-12-01T00:00:00Z" },
+      { name: "source", label: "Where you read it", required: true, hint: "A page address or a document name. It is not trusted until you approve it." }], { ok: "Record It" });
+      if (v) act(() => api("/admin/pricing", { method: "POST", body: { provider: v.provider, model: v.model, currency: v.currency, input_micro: Math.round(Number(v.input) * 1e6), output_micro: Math.round(Number(v.output) * 1e6), effective_from: v.effective_from, source: v.source } }), "Recorded. It is not in use until you approve it."); });
+    $$("[data-approve-price]", host).forEach(b => b.onclick = async () => { if (await confirmDialog("Approve this price?", "Say yes only if you checked it against its source just now. Paid work is refused without an approved price.", "Approve")) act(() => api(`/admin/pricing/${b.dataset.approvePrice}/approve`, { method: "POST" }), "Approved."); });
+    $$("[data-suspend-account]", host).forEach(b => b.onclick = async () => { const v = await ask(`Suspend ${b.dataset.suspendAccount}?`, [{ name: "reason", label: "Reason (kept in the log)" }], { ok: "Suspend" }); if (v) act(() => api(`/admin/accounts/${encodeURIComponent(b.dataset.suspendAccount)}/suspend`, { method: "POST", body: { reason: v.reason || "" } }), r => `Suspended. ${r.sessions_ended} sessions ended.`); });
+    $$("[data-resume-account]", host).forEach(b => b.onclick = () => act(() => api(`/admin/accounts/${encodeURIComponent(b.dataset.resumeAccount)}/resume`, { method: "POST" }), "It can sign in again."));
     $$("[data-approve-res]", host).forEach(b => b.onclick = async () => { if (await confirmDialog("Approve this device?", "It will be able to report in and take the work you allow. It gets no other access to Echo or your network. You can revoke it at any time.", "Approve")) act(() => api(`/registry/resources/${b.dataset.approveRes}/approve`, { method: "POST", body: {} }), "Approved. The device can now collect its credential."); });
     $$("[data-revoke-res]", host).forEach(b => b.onclick = async () => { if (await confirmDialog("Revoke this device?", "Its credential stops working at once and any work it was running goes back in the queue.", "Revoke")) act(() => api(`/registry/resources/${b.dataset.revokeRes}/revoke`, { method: "POST" }), "Revoked."); });
     on("#impNas", async () => { if (await confirmDialog("Record the reported NAS inventory?", "This writes down the library and quarantine entries you reported, as Discovered or Quarantined. Echo does not open the NAS or read any file. Running it again adds nothing.", "Record")) act(() => api("/registry/import-reported", { method: "POST" }), r => `${r.added} models recorded.`); });
@@ -165,7 +192,21 @@ export async function mount(host) {
     $$("[data-st]", card).forEach(b => b.onclick = async () => { const to = b.dataset.st; let reason = ""; if (to === "quarantined" || to === "retired") { closeDialog(); const v = await ask(`Why ${to}?`, [{ name: "reason", label: "Reason", required: true }]); if (!v) { load(); return; } reason = v.reason; } run(() => api(`/registry/models/${m.id}/state`, { method: "POST", body: { to, reason } }), "Moved."); });
   }
 
-  $("#eStop", host).onclick = async () => { if (await confirmDialog("Use the emergency stop?", "All running and queued work for every employee ends now, and nothing new can start until you clear the stop. Calls and chats are not affected.", "Stop Everything")) act(() => api("/controls/emergency-stop", { method: "POST", body: {} }), r => `Stopped. ${r.ended} jobs ended.`); };
+  $("#eStop", host).onclick = async () => {
+    if (data?.jobs.stopped) {
+      const held = data.jobs.counts.queued + data.jobs.counts.awaiting_approval;
+      let choice = "release";
+      if (held) {
+        const v = await ask("Resume After the Emergency Stop", [{ name: "held", label: `What should happen to the ${held} job${held === 1 ? "" : "s"} that ${held === 1 ? "was" : "were"} held?`, type: "select", required: true, options: [["release", "Release them: they run again"], ["cancel", "Cancel them"]], hint: "Work that already ended stays ended. Nothing that already happened outside Echo is undone." }], { ok: "Resume" });
+        if (!v) return;
+        choice = v.held;
+      } else if (!await confirmDialog("Resume?", "Employees and devices can take work again.", "Resume")) return;
+      act(() => api("/controls/emergency-stop", { method: "POST", body: { clear: true, held: choice } }), r => `Resumed. ${r.held_cancelled} held jobs cancelled, ${r.held_released} released.`);
+      return;
+    }
+    if (await confirmDialog("Use the emergency stop?", "Running work is cancelled and speech is cut off. Work that may already have changed something outside Echo is marked Uncertain and listed. Queued work is held, not deleted. Devices stop taking work. Nothing that already happened is undone. It stays on, even after a restart, until you resume. Sign-in and this screen keep working.", "Stop Everything"))
+      act(() => api("/controls/emergency-stop", { method: "POST", body: {} }), r => `Stopped. ${r.cancelled} running jobs cancelled, ${r.uncertain.length} uncertain${r.uncertain.length ? ` (${r.uncertain.join(", ")})` : ""}, ${r.held} held.`);
+  };
   $$("[data-tab]", host).forEach(b => b.onclick = () => { tab = b.dataset.tab; store.set("adminTab", tab); $$("[data-tab]", host).forEach(x => x.setAttribute("aria-pressed", String(x === b))); load(); });
   await load();
   const tick = () => { timer = setTimeout(async () => { if (!/TEXTAREA|SELECT|INPUT/.test(document.activeElement?.tagName || "") && $("#scrim").hidden && tab !== "knowledge") await load(); if (!dead) tick(); }, 10000); };

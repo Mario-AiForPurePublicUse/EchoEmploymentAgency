@@ -1,6 +1,6 @@
 # Permissions, threat model, schema, migration and contracts
 
-Version 4.0.0.
+Version 4.1.0.
 
 ## Permission architecture
 
@@ -65,3 +65,17 @@ Events: `job_events` (queued, claimed, checkpoint, step, tool, evidence, blocker
 ## Versioning
 
 One entry per release at the top of `docs/changelog.json`. `GET /api/version` returns the application version, a build (`<version>+<date>`), the database schema version, the API compatibility level and the harness schema version together; the service worker is registered with the build so a new build gets a new cache; harness versions record the schema version they were written with. Echo's own history is the Update Log; each product's release history is in its own tab.
+
+## Added in 4.1.0
+
+**Database version 5** (additive; every older row is kept, see [backup-recovery.md](../runbooks/backup-recovery.md)). New tables: `pricing`, `budgets`, `budget_reservations`, `attachments`, `repo_sources`, `repo_imports`, `sandbox_runs`, `media_grants`, `push_subscriptions`, `routing_context` (replaces the single-conversation `routing_state` for new databases; an upgraded database keeps the old, unused table). New columns: `tickets.review_reason`, `resources.work_kinds`, `device_credentials.suspended_at`, `users.suspended_at`, `approvals.permission_version/revoked_at/revoked_by`, `call_participants.moderated`, `ticket_messages.drafted_by`. `acknowledgments` was rebuilt to add the states `attempted` and `uncertain`. The first start of an upgrade keeps a read-only, never-replaced copy as `echo.sqlite3.v4.bak`.
+
+**Authentication and the private network.** Sessions are server-side, hashed, listable and revocable; passwords are salted PBKDF2. New: accounts can be **suspended** (every session ends, sign-in refused, open WebSockets close within a second, media credentials and push subscriptions revoked; not yourself, not the last administrator). The cookie is `HttpOnly`, `SameSite=Strict`, `Secure` over https or behind Tailscale Serve (`ECHO_HTTPS`, or `X-Forwarded-Proto` from this computer only). **State-changing requests with a foreign `Origin`, or `Sec-Fetch-Site: cross-site`, are refused** (403); WebSockets require an allowed `Origin` (`ECHO_ALLOWED_ORIGINS`). Device credentials and AiNanBan tokens are separate bearer tokens that reach only their own routes. HTTPS comes from Tailscale Serve ([tailscale-https.md](../runbooks/tailscale-https.md)); Funnel is never used. Roles and product permissions are unchanged and are enforced on records, search, notifications, attachments and exports.
+
+**Browser app.** The page sends `X-Echo-Client: <api level>`; a different level is answered 426 and the page clears what it saved (Echo's cached files, remembered UI state except the appearance choice) and reloads. Sign-out does the same. The service worker keeps only the page's static files, never `/api/` and never a WebSocket.
+
+**Untrusted content** is unchanged and extended: support email bodies, subjects, attachment names and contents, repository documents, imported documents and anything an employee reads from outside are data. Attachments are limited, type-checked by content, stored under random names outside served folders, quarantined, scanned by a hook, and downloaded only as files ([products-and-support.md](products-and-support.md)). Repository documents are parsed as text and never executed.
+
+**Secrets.** Provider, mailbox, GitHub, LiveKit, TURN and VAPID credentials come from the environment (`.env`), never from the database, a log, an audit line or an error message. The sandbox passes a secret to a command only for that one run and does not record it.
+
+**What is not done.** Mailbox and store credentials are still not encrypted at rest; there is no two-factor sign-in; password recovery is by the launcher on the computer that runs Echo.

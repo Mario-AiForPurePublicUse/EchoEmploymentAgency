@@ -89,7 +89,7 @@ def controls(pid: str, body: dict = Body(...), user: dict = Depends(current_user
         if action == "stop":
             return channel_service.emergency_stop(con, me, pid)
         if action == "clear_stop":
-            return channel_service.clear_emergency_stop(con, me, pid)
+            return channel_service.clear_emergency_stop(con, me, pid, held=body.get("held"))
     raise Invalid("Choose mute, unmute, interrupt, pause, resume, stop or clear_stop.")
 
 
@@ -114,7 +114,7 @@ def revoke_permissions(cid: str, person: str, user: dict = Depends(current_user)
 @router.post("/controls/emergency-stop", dependencies=[Depends(requires("infrastructure", INFRA))])
 def emergency(body: dict = Body(default={}), user: dict = Depends(current_user)):
     with connect() as con:
-        return channel_service.clear_emergency_stop(con, user["person_id"]) if body.get("clear") else channel_service.emergency_stop(con, user["person_id"])
+        return channel_service.clear_emergency_stop(con, user["person_id"], held=body.get("held")) if body.get("clear") else channel_service.emergency_stop(con, user["person_id"])
 
 
 @router.get("/jobs", dependencies=[see])

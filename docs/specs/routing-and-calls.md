@@ -1,6 +1,6 @@
 # Conversation routing, the speaking floor and calls
 
-Version 4.0.0. Code: `backend/app/routing/router.py` (pure rules), `services/routing_service.py` (database state and permissions), `voice/coordinator.py` (speaking floor), `services/channel_service.py` (voice, text and execution controls). Tests: `tests/unit/test_routing.py`, `tests/unit/test_coordinator_floor.py`, `tests/unit/test_coordinator.py`, `tests/integration/test_workforce.py` (`Channels`).
+Version 4.1.0. Code: `backend/app/routing/router.py` (pure rules), `services/routing_service.py` (database state and permissions), `voice/coordinator.py` (speaking floor), `services/channel_service.py` (voice, text and execution controls). Tests: `tests/unit/test_routing.py`, `tests/unit/test_coordinator_floor.py`, `tests/unit/test_coordinator.py`, `tests/integration/test_workforce.py` (`Channels`).
 
 No audio, no model and no real participant was used. Every behaviour below was checked with simulated people and a fake clock.
 
@@ -55,3 +55,7 @@ Design rules for when it is built: authenticated human audio is transcribed once
 ## Targets, not measurements
 
 First-audio latency, interruption latency, transcription accuracy and multi-participant capacity have no measurements, because no recognizer, model or media server is connected. The unit test for the coordinator measures only the decision itself (about 0.02 ms for a full hear, propose and interrupt turn).
+
+## Added in 4.1.0
+
+Audio between people, media credentials, the speaking floor, per-person follow-up context, partial and synthesized transcripts, and an employee's words never waking another employee: see [media-and-floor.md](media-and-floor.md). The coordinator rule list above is unchanged except that rule 10 (an employee cannot invoke another by speaking its name) is now enforced for a spoken or typed name from an employee, not only through a loop guard.

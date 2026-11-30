@@ -17,7 +17,7 @@ import re
 import secrets
 import sqlite3
 
-from app.core import config, policy
+from app.core import config, meta, policy
 from app.core.errors import Conflict, Forbidden, Invalid, NotFound
 from app.core.util import now
 from app.services import activity_service, org_service
@@ -54,7 +54,14 @@ def get(con: sqlite3.Connection, pid: str) -> dict:
     if row is None:
         return {**person, "person_id": pid, "uid": "", "lifecycle": "active", "lifecycle_label": "Active", "department": "", "tools": [], "resources": [], "aliases": [],
                 "knowledge_scopes": [], "communication": {}, "qualification": {"required": [], "results": {}}, "can_delegate": False, "has_record": False}
-    return {**person, **_decode(row), "has_record": True}
+    return {**person, **_decode(row), "has_record": True, "fixture": is_fixture(pid)}
+
+
+def permission_version(con: sqlite3.Connection, pid: str) -> int | None:
+    """Which version of an employee's permissions this is: it rises with every recorded change (tools, scopes, resources, lifecycle). None for a person, who has no such record."""
+    if _row(con, pid) is None:
+        return None
+    return con.execute("SELECT COALESCE(MAX(version),0) FROM employee_history WHERE person_id=?", (pid,)).fetchone()[0]
 
 
 def lifecycle(con: sqlite3.Connection, pid: str) -> str:
@@ -69,15 +76,38 @@ def require_present(con: sqlite3.Connection, pid: str) -> None:
         raise Forbidden(f"{org_service.get_person(con, pid)['name']} is {policy.LIFECYCLE_LABEL[state]}, so they cannot take part in conversations.")
 
 
+def is_fixture(pid: str) -> bool:
+    """A test identity. Its id says so, everywhere it is shown, and it may run only reference work (see job_service.enqueue)."""
+    return pid.startswith(policy.FIXTURE_PREFIX)
+
+
+def work_blocker(con: sqlite3.Connection, pid: str) -> str:
+    """Why this person may not do work right now, or "" if they may. This is the one rule every entry point uses: queueing and claiming a job, delegating, placing work on a
+    computer, calling a model, using a tool, speaking in a call, and a worker still holding a lease. Two things must both be true for an AI employee: the owner moved them to
+    Active, and activation is switched on (ECHO_ALLOW_ACTIVATION=1). With activation off, an employee who was Active before, or one restored from a backup, still does nothing.
+    A person, and an assistant that runs outside Echo, are not run by Echo, so this does not apply to them."""
+    row = _row(con, pid)
+    if row is None:
+        return ""
+    name = org_service.get_person(con, pid)["name"]
+    if row["lifecycle"] not in policy.WORKING_STATES:
+        return f"{name} is {policy.LIFECYCLE_LABEL[row['lifecycle']]}, not Active, so they cannot do work."
+    if not config.activation_enabled():
+        return f"Employee activation is switched off (ECHO_ALLOW_ACTIVATION is not 1), so {name} cannot do work even though they are Active."
+    if meta.emergency_stopped(con):
+        return f"The emergency stop is on, so {name} cannot do work until a person resumes."
+    return ""
+
+
 def require_working(con: sqlite3.Connection, pid: str) -> None:
-    """May this person take work, call a model or speak? Only an Active employee."""
-    state = lifecycle(con, pid)
-    if state not in policy.WORKING_STATES:
-        raise Forbidden(f"{org_service.get_person(con, pid)['name']} is {policy.LIFECYCLE_LABEL[state]}, not Active, so they cannot do work.")
+    """May this person take work, call a model or speak? Only an Active employee, and only while activation is on."""
+    blocker = work_blocker(con, pid)
+    if blocker:
+        raise Forbidden(blocker)
 
 
 def is_working(con: sqlite3.Connection, pid: str) -> bool:
-    return lifecycle(con, pid) in policy.WORKING_STATES
+    return not work_blocker(con, pid)
 
 
 def list_employees(con: sqlite3.Connection) -> list[dict]:
@@ -335,5 +365,5 @@ def _revoke_access(con: sqlite3.Connection, pid: str, why: str) -> None:
     con.execute("UPDATE call_participants SET state='removed', left_at=? WHERE person_id=? AND state IN ('invited','joined')", (now(), pid))
     con.execute("UPDATE people SET status='offline' WHERE id=?", (pid,))
     from app.services import meeting_service
-    meeting_service.revoke_everywhere(con, pid)
+    meeting_service.revoke_everywhere(con, pid)           # also ends the person's media credentials
     activity_service.record(con, "system", "employee_access_revoked", "person", pid, f"{why}: conversation permissions, call seats and running work were revoked.")

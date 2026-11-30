@@ -2,6 +2,23 @@
 
 Dated records of what was decided and why. Newest first.
 
+## 2026-11-29 · v4.1.0: prove the safety around activation, still activate nobody
+
+**Decision.** Build and test the controls that must exist before an AI employee can safely do anything: activation enforced at every entry point and an emergency stop with exact semantics; a reference worker as a real process; a sandbox that is a boundary or is off; atomic spending holds with approved prices; real audio between people with media credentials and floor control; the support-ticket reference fix; attachments; read-only product repository reading; upgrade and rollback proof; bounded restarts. Everything that needs a credential, hardware, a paid service or the owner's approval is built as far as it can be proved without them and left off.
+
+**Why these shapes.**
+- *One rule for "may this employee work".* Eight places each had their own check; one function now answers it, and a test turns activation off and tries every place.
+- *Hold queued work on a stop, do not destroy it.* A stop is a pause the owner can reason about; destroying jobs on the way in made resuming a guess. Resuming asks what to do with them.
+- *An unknown outcome counts in full.* A paid call or an external action whose result is not known is counted as spent, or left Uncertain, until a person says otherwise: it is cheaper to correct a hold than to find an unseen charge.
+- *A sandbox is a boundary or it is off.* A working directory or a word filter is not one. The boundary is proved on the computer by a probe, and where none exists (everything but macOS) running commands is disabled instead of pretended.
+- *Browser-to-browser audio first, LiveKit later.* It needs nothing deployed and was shown to work between two clients. Echo only relays set-up messages. A media server is a decision for when measured need appears, and it needs the owner's approval.
+- *The signalling socket re-checks every second.* Revocation that relies on the client closing itself is not revocation.
+- *Reading a repository is a request, not a feature that runs.* A person presses Refresh; documents wait for review; what they say is reported, never verified, and never a distribution.
+- *A ticket number is a claim.* Only a stored message reference from the same customer to the same mailbox continues a ticket; anything else is kept apart for a person.
+- *`websockets` is a new dependency.* It is the cost of the signalling socket: uvicorn serves WebSockets only with one (found when a real server refused every upgrade the test client had accepted).
+
+Cost of this: about ten more tables, a package (`app/sandbox`) that runs programs, a WebSocket endpoint and a longer launcher. The alternative was to leave each of these as prose, which is what the previous audit's open findings were.
+
 ## 2026-11-29 · v4.0.0: build the workforce infrastructure, activate nobody
 
 **Decision.** Add what a workforce needs to be connected safely later, and keep every real connection off: employee lifecycle and harnesses, a model registry, a computing resource registry with device pairing, durable jobs and delegation, a scheduler, provider adapters with only a deterministic test provider, a product framework with AiNanBan first, support routing and acknowledgments, notifications, administration, checked backups and an installable app. No employee was created or activated, no model called, nothing sent, no account connected, no device paired, the NAS not read.

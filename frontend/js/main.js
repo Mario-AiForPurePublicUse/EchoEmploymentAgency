@@ -1,4 +1,5 @@
 import { api } from "./api.js";
+import { forgetThisSession } from "./session.js";
 import { loadPeople } from "./state.js";
 import { applyAppearance, esc, toast } from "./util.js";
 
@@ -10,7 +11,8 @@ const MARK = `<span class="mark" aria-hidden="true"><svg viewBox="0 0 24 24" fil
 
 /* The session ended (it expired, or it was signed out elsewhere): go back to the Sign In screen. */
 let leaving = false;
-window.addEventListener("echo:signedout", () => { if (!leaving) { leaving = true; location.reload(); } });
+window.addEventListener("echo:signedout", async () => { if (!leaving) { leaving = true; await forgetThisSession(); location.reload(); } });
+window.addEventListener("echo:outdated", () => { if (!leaving) { leaving = true; setTimeout(() => location.reload(), 600); } });
 
 async function start() {
   await loadPeople();

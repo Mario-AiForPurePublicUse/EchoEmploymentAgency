@@ -131,6 +131,9 @@ _DECLARED = {
 }
 
 
+NOT_DISPATCHED = frozenset({"not_connected", "unknown_kind"})       # failure codes that mean nothing was sent to the provider, so nothing can have been charged
+
+
 class DeclaredAdapter:
     """A provider Echo knows about but is not connected to. It says what the provider is documented to support and refuses to run."""
 

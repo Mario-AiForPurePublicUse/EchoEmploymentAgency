@@ -15,17 +15,18 @@ Everything is in the database, nothing in memory, so a restart picks up exactly 
 
 Voice, text and execution are separate channels with separate queues, flags and cancellation: see channel_service.
 """
+import hashlib
 import json
 import secrets
 import sqlite3
 from datetime import datetime, timezone
 
-from app.core import policy
+from app.core import config, meta, policy
 from app.core.errors import Conflict, Failure, Forbidden, Invalid, NotFound
 from app.core.util import now
 from app.services import activity_service, employee_service, org_service, usage_service
 
-STOPPED_KEY = "execution.stopped"
+STOPPED_KEY = meta.EMERGENCY_STOP
 
 
 def _row(con: sqlite3.Connection, jid: int) -> sqlite3.Row:
@@ -70,11 +71,10 @@ def _write(con: sqlite3.Connection) -> None:
 
 
 def stopped(con: sqlite3.Connection) -> bool:
-    row = con.execute("SELECT value FROM meta WHERE key=?", (STOPPED_KEY,)).fetchone()
-    return bool(row) and row["value"] == "1"
+    return meta.emergency_stopped(con)
 
 
-def _channel_flag(con: sqlite3.Connection, pid: str, channel: str, flag: str) -> bool:
+def channel_flag(con: sqlite3.Connection, pid: str, channel: str, flag: str) -> bool:
     row = con.execute(f"SELECT {flag} FROM employee_channels WHERE person_id=? AND channel=?", (pid, channel)).fetchone()
     return bool(row) and bool(row[flag])
 
@@ -102,7 +102,15 @@ def enqueue(con: sqlite3.Connection, *, employee_id: str, channel: str, kind: st
         if seen:
             return view(seen)                                  # the same delivery again: the first job is the answer
     employee_service.require_working(con, employee_id)
-    if stopped(con) or _channel_flag(con, employee_id, channel, "stopped"):
+    if approval_id:                                                    # the approval must be this requester's, and one approval gates one piece of work
+        asked = con.execute("SELECT requested_by FROM approvals WHERE id=?", (approval_id,)).fetchone()
+        if asked is None or asked["requested_by"] not in (employee_id, created_by):
+            raise Forbidden("That approval was not given to this employee or to whoever is queueing the work, so it cannot gate it.")
+        if con.execute("SELECT 1 FROM jobs WHERE approval_id=?", (approval_id,)).fetchone():
+            raise Conflict("That approval already gates another piece of work. An approval is for one thing.")
+    if kind.startswith("reference.") != employee_service.is_fixture(employee_id):
+        raise Forbidden("Reference work and fixture identities belong together: a fixture runs only reference work, and reference work runs only for a fixture.")
+    if stopped(con) or channel_flag(con, employee_id, channel, "stopped"):
         raise Forbidden("Execution is stopped. Nothing new can be queued until a person clears the emergency stop.")
     waiting = con.execute("SELECT COUNT(*) FROM jobs WHERE workload=? AND state IN ('queued','awaiting_approval')", (workload,)).fetchone()[0]
     if waiting >= policy.QUEUE_LIMIT[workload]:
@@ -120,10 +128,16 @@ def enqueue(con: sqlite3.Connection, *, employee_id: str, channel: str, kind: st
 
 
 def release_gated(con: sqlite3.Connection) -> int:
-    """Jobs waiting for an approval: approved ones are queued, declined ones are cancelled with the reason."""
+    """Jobs waiting for an approval: approved ones are queued, declined or revoked ones are cancelled with the reason. A queued job whose approval was revoked or expired meanwhile
+    is cancelled too: an approval is checked again when the work is about to start, not only when it was given."""
     n = 0
-    for j in con.execute("""SELECT j.*, a.status AS astatus, a.note AS anote FROM jobs j JOIN approvals a ON a.id=j.approval_id WHERE j.state='awaiting_approval' AND a.status<>'pending'""").fetchall():
-        if j["astatus"] == "approved":
+    for j in con.execute("""SELECT j.*, a.status AS astatus, a.note AS anote, a.revoked_at AS arevoked, a.expires_at AS aexpires FROM jobs j JOIN approvals a ON a.id=j.approval_id
+                            WHERE (j.state='awaiting_approval' AND (a.status<>'pending' OR a.revoked_at IS NOT NULL)) OR (j.state='queued' AND j.attempts=0 AND (a.revoked_at IS NOT NULL OR (a.expires_at IS NOT NULL AND a.expires_at<?)))""", (now(),)).fetchall():
+        if j["arevoked"]:
+            _finish(con, j, "cancelled", error=("approval", "revoked", "A person revoked the approval this work depended on."))
+        elif j["state"] == "queued":
+            _finish(con, j, "cancelled", error=("approval", "expired", f"The approval this work depended on expired at {j['aexpires']} before it started."))
+        elif j["astatus"] == "approved":
             con.execute("UPDATE jobs SET state='queued', updated_at=?, version=version+1 WHERE id=?", (now(), j["id"]))
             _event(con, j, "approved")
         else:
@@ -164,7 +178,7 @@ def claim(con: sqlite3.Connection, worker: str, *, employee_id: str | None = Non
     """Take the next job, or None. Chooses by class first (voice before text before urgent before background), then the employee with the fewest jobs
     running, then the oldest. A resource keeps its reserved slots free for voice and text. The returned job carries the lease_token."""
     _write(con)
-    if stopped(con):
+    if stopped(con) or not config.activation_enabled():       # nothing is handed to a worker while Echo is stopped or activation is off
         return None
     reap(con)
     release_gated(con)
@@ -200,8 +214,24 @@ def claim(con: sqlite3.Connection, worker: str, *, employee_id: str | None = Non
     if not done:
         return None
     job = _row(con, row["id"])
-    _event(con, job, "claimed", worker=worker, attempt=job["attempts"], resource=resource_id)
+    _event(con, job, "claimed", worker=worker, attempt=job["attempts"], resource=resource_id, token=_digest(token))
     return view(job, secret=True)
+
+
+def _digest(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()[:16]
+
+
+def _already_completed(con: sqlite3.Connection, jid: int, token: str, result: dict | None) -> dict | None:
+    """The same worker saying the same thing twice (its first answer was lost on the way back) gets the same answer, not an error and not a second completion. It must hold the
+    token of the claim that finished the job, and send the same result; anything else is refused as before."""
+    job = _row(con, jid)
+    if job["state"] != "succeeded" or not token:
+        return None
+    claimed = con.execute("SELECT data FROM job_events WHERE job_id=? AND kind='claimed' ORDER BY id DESC LIMIT 1", (jid,)).fetchone()
+    if claimed and json.loads(claimed["data"]).get("token") == _digest(token) and json.loads(job["result"] or "{}") == (result or {}):
+        return view(job)
+    return None
 
 
 def _held(con: sqlite3.Connection, jid: int, token: str) -> sqlite3.Row:
@@ -212,7 +242,7 @@ def _held(con: sqlite3.Connection, jid: int, token: str) -> sqlite3.Row:
         raise Conflict(f"This worker no longer holds {view(job)['key']}. It is {job['state']}, and its result is not accepted.")
     if job["lease_expires_at"] < now():
         raise Conflict(f"The lease on {view(job)['key']} expired at {job['lease_expires_at']}, so the result is not accepted.")
-    if not employee_service.is_working(con, job["employee_id"]) or stopped(con) or _channel_flag(con, job["employee_id"], job["channel"], "stopped"):
+    if not employee_service.is_working(con, job["employee_id"]) or stopped(con) or channel_flag(con, job["employee_id"], job["channel"], "stopped"):
         _finish(con, job, "cancelled", error=("authority", "revoked", "The employee was stopped, suspended or paused while the job was running."))
         con.commit()                                           # the cancellation must be kept even though this call is refused
         raise Conflict("The employee's authority to run this job was withdrawn, so it was cancelled and the result is not accepted.")
@@ -247,6 +277,9 @@ def _finish(con: sqlite3.Connection, job: sqlite3.Row, state: str, result: dict 
 
 
 def complete(con: sqlite3.Connection, jid: int, token: str, result: dict | None = None, tokens: tuple[int, int] | None = None, model_id: str = "") -> dict:
+    again = _already_completed(con, jid, token, result)
+    if again:
+        return again
     job = _held(con, jid, token)
     if job["cancel_requested"]:
         _finish(con, job, "cancelled", error=("cancel", "cancelled", "Cancelled while it ran, so its result was not kept."))
@@ -285,6 +318,8 @@ def reap(con: sqlite3.Connection) -> int:
             _finish(con, job, "cancelled", error=("cancel", "cancelled", "Cancelled; the worker had already stopped."))
         elif job["external_effect"]:
             _finish(con, job, "uncertain", error=("lease", "lease_expired_outcome_unknown", why[2] + " It may have changed something outside Echo, so it will not run again until a person reconciles it."))
+        elif employee_service.work_blocker(con, job["employee_id"]) or stopped(con):
+            _finish(con, job, "cancelled", error=("authority", "revoked", why[2] + " The employee may no longer work (not Active, activation off, or emergency stop), so it was not put back in the queue."))
         elif job["attempts"] >= job["max_attempts"]:
             _finish(con, job, "dead", error=(*why[:2], why[2] + f" It has been tried {job['attempts']} times."))
         else:
@@ -331,6 +366,42 @@ def acknowledge_cancel(con: sqlite3.Connection, jid: int, token: str) -> dict:
     job = _held(con, jid, token)
     _finish(con, job, "cancelled", error=("cancel", "cancelled", "The worker stopped when asked."))
     return get(con, jid)
+
+
+def halt(con: sqlite3.Connection, pid: str | None = None) -> dict:
+    """What the emergency stop does to work, for one employee or for everyone:
+    - A running job loses its lease now and is cancelled, so nothing its worker sends back is accepted.
+    - A running job that may have changed something outside Echo (external effect) cannot honestly be called cancelled: the worker may be mid-way. It becomes Uncertain, is listed
+      in the answer, and stays so until a person reconciles it. Echo does not undo what already happened.
+    - Queued, scheduled and approval-waiting jobs are held, not destroyed: they stay as they are and cannot be claimed until a person resumes and says what to do with them."""
+    scope, args = (" AND employee_id=?", [pid]) if pid else ("", [])
+    cancelled, uncertain = 0, []
+    for job in con.execute(f"SELECT * FROM jobs WHERE state='running'{scope}", args).fetchall():
+        if job["external_effect"]:
+            _finish(con, job, "uncertain", error=("stop", "emergency_stop_outcome_unknown", "The emergency stop reached this job while it ran. It may already have changed something outside Echo; check, then reconcile it."))
+            uncertain.append(view(job)["key"])
+        else:
+            _finish(con, job, "cancelled", error=("stop", "stopped", "Emergency stop."))
+            cancelled += 1
+    return {"cancelled": cancelled, "uncertain": uncertain, "held": held_count(con, pid)}
+
+
+def held_count(con: sqlite3.Connection, pid: str | None = None) -> int:
+    scope, args = (" AND employee_id=?", [pid]) if pid else ("", [])
+    return con.execute(f"SELECT COUNT(*) FROM jobs WHERE state IN ('queued','awaiting_approval'){scope}", args).fetchone()[0]
+
+
+def cancel_held(con: sqlite3.Connection, pid: str | None, actor: str) -> int:
+    scope, args = (" AND employee_id=?", [pid]) if pid else ("", [])
+    rows = con.execute(f"SELECT * FROM jobs WHERE state IN ('queued','awaiting_approval'){scope}", args).fetchall()
+    for job in rows:
+        _finish(con, job, "cancelled", error=("stop", "cancelled_at_resume", f"Held by the emergency stop, then cancelled by {actor} when they resumed."))
+    return len(rows)
+
+
+def reconcile_money(con: sqlite3.Connection) -> dict:
+    from app.services import budget_service
+    return budget_service.reconcile(con)
 
 
 def stop_employee(con: sqlite3.Connection, pid: str, reason: str, channel: str | None = None) -> int:

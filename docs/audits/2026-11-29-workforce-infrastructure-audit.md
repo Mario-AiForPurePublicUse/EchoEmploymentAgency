@@ -104,3 +104,8 @@ Not fixed, and why:
 - Several products cannot share one mailbox: with the To header rightly distrusted, no trusted fact says which product a message is for. A product with its own address needs its own mailbox connector.
 - Acknowledgment sender verification relies on the mail provider's `Authentication-Results` header. A live message without a passing result gets no acknowledgment; only test messages that lack the field are treated as verified.
 - Tests changed to match the fixes: devices now claim only `inference` jobs and need the resource on the employee's list; email test messages name the mailbox they were read from.
+
+## Update in 4.1.0 (the rows above are unchanged)
+
+The [4.1.0 operational readiness audit](2026-11-29-operational-readiness-audit.md) moves these findings: **14** (spending limits): resolved for synthetic work, no real provider; **15** (isolated working environment): resolved on macOS, off elsewhere; **16** (real voice): audio between browsers verified once with synthetic tones on one Mac, recognition, synthesis, LiveKit and devices still open; **18** (Windows): still unverified until CI; **20** (service): bounded templates, not installed. Findings 17 and 19 are unchanged.
+

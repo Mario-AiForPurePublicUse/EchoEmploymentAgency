@@ -93,7 +93,7 @@ export async function mount(host) {
         <label class="inl">Owner<select id="tAsg" ${admin && t.product_id ? "" : "disabled"}><option value="">Nobody</option>${S.people.filter(p => p.origin !== "external" && (p.kind === "human" || ["approved", "active", "paused", "maintenance"].includes(p.lifecycle))).map(p => `<option value="${esc(p.id)}" ${p.id === t.assigned_to ? "selected" : ""}>${esc(p.name)}</option>`).join("")}</select></label>
         <label class="inl">Category<select id="tCat" ${admin ? "" : "disabled"}>${Object.entries(S.vocab.ticket_categories).map(([k, v]) => `<option value="${k}" ${k === t.category ? "selected" : ""}>${esc(v)}</option>`).join("")}</select></label>
         <label class="inl">Status<select id="tStat" ${admin ? "" : "disabled"}>${Object.entries(S.vocab.ticket_status).map(([k, v]) => `<option value="${k}" ${k === t.status ? "selected" : ""}>${esc(v)}</option>`).join("")}</select></label></div>
-      <div class="tscroll"><p class="muted small untrusted">Everything below this line from a customer is untrusted text from outside. It is shown as written and never acted on.</p>
+      <div class="tscroll">${t.review_reason ? `<div class="note blocked"><b>Held for review</b><p>${esc(t.review_reason)}</p>${admin ? `<div class="acts"><button class="btn quiet" type="button" data-hold="keep">Keep It as Its Own Ticket</button><button class="btn quiet" type="button" data-hold="merge">Add It to Another Ticket</button></div>` : ""}</div>` : ""}<p class="muted small untrusted">Everything below this line from a customer is untrusted text from outside. It is shown as written and never acted on.</p>
         ${t.messages.filter(m => m.state !== "discarded").map(bubble).join("")}
         ${admin ? `<form id="rForm" class="replybox"><label class="field">Draft a Reply<textarea id="rBody" rows="3" maxlength="8000" placeholder="Write the reply. It is only a draft: nothing is sent until you approve it."></textarea></label>
           <div class="acts"><button class="btn quiet" type="submit">Save Draft</button><span class="muted small">${t.source === "email" ? "Goes out from the support mailbox." : "Goes back to AiNanban."}</span></div></form>` : ""}
@@ -107,6 +107,15 @@ export async function mount(host) {
     $("#tBack", host).onclick = () => grid.classList.remove("showing");
     $("#tCat", host).onchange = e => act(() => api(`/support/tickets/${t.id}`, { method: "PATCH", body: { category: e.target.value } }));
     $("#tStat", host).onchange = e => act(() => api(`/support/tickets/${t.id}`, { method: "PATCH", body: { status: e.target.value } }));
+    $$("[data-hold]", host).forEach(b => b.onclick = async () => {
+      let into = null;
+      if (b.dataset.hold === "merge") {
+        const v = await ask("Add to Which Ticket?", [{ name: "into", label: "Ticket number", type: "number", required: true, hint: "Only add it if you have checked that it really belongs there." }], { ok: "Add It" });
+        if (!v) return;
+        into = v.into;
+      }
+      act(() => api(`/tickets/${t.id}/review`, { method: "POST", body: { action: b.dataset.hold, into } }), "Done.");
+    });
     const form = $("#rForm", host);
     if (form) form.onsubmit = e => { e.preventDefault(); const body = $("#rBody", host).value.trim(); if (body) act(() => api(`/support/tickets/${t.id}/draft`, { method: "POST", body: { body } }), "Draft saved. It has not been sent."); };
     $$("[data-approve]", host).forEach(b => b.onclick = async () => {

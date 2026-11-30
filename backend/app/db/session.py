@@ -1,9 +1,11 @@
+import os
 import sqlite3
+import stat
 from contextlib import contextmanager
 from typing import Iterator
 
 from app.core import config
-from app.db.models import CHANNEL_COLUMNS, SCHEMA, USER_COLUMNS, V4_COLUMNS
+from app.db.models import ACK_COLUMNS, CHANNEL_COLUMNS, SCHEMA, USER_COLUMNS, V4_COLUMNS
 
 
 @contextmanager
@@ -68,27 +70,64 @@ def _from_3(con: sqlite3.Connection) -> None:
     con.execute("PRAGMA user_version = 4")
 
 
-UPGRADES = {2: _from_2, 3: _from_3}      # the database version each step starts from
+def _from_4(con: sqlite3.Connection) -> None:
+    """Version 5: pricing and budgets, attachments, repository imports, sandbox runs, media grants and signalling, a reason for held tickets, the kinds of job a device may take,
+    suspended accounts and credentials, and two more acknowledgment states (attempted, uncertain). Everything is added; the acknowledgment table is copied across with every row,
+    and the old state "sent" keeps its meaning. If it stops halfway it can be run again."""
+    con.executescript(SCHEMA)
+    ensure_columns(con)
+    sql = con.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='acknowledgments'").fetchone()
+    if sql is not None and "uncertain" not in sql["sql"]:
+        keep = ",".join(r["name"] for r in con.execute("PRAGMA table_info(acknowledgments)"))
+        con.execute("PRAGMA foreign_keys = OFF")
+        con.executescript(f"""BEGIN;
+          {_rebuild("acknowledgments", ACK_COLUMNS, keep)}
+          COMMIT;""")
+        con.execute("PRAGMA foreign_keys = ON")
+    con.execute("PRAGMA user_version = 5")
+
+
+UPGRADES = {2: _from_2, 3: _from_3, 4: _from_4}      # the database version each step starts from
 
 
 def _keep_copy(version: int) -> None:
-    """Before an upgrade, keep a copy of the database as it was, next to it (echo.sqlite3.v3.bak). An upgrade only adds, but a copy costs nothing and cannot be undone any other way."""
+    """Before an upgrade, keep a copy of the database as it was, next to it (echo.sqlite3.v3.bak). One copy per version, never replaced, and made read-only, so a second attempt
+    (or a later upgrade) cannot overwrite the pristine one. If the copy cannot be made (no space, no permission) the upgrade does not start: nothing has been changed."""
     target = config.DB_PATH.with_name(f"{config.DB_PATH.name}.v{version}.bak")
     if target.exists():
         return
-    source, copy = sqlite3.connect(config.DB_PATH), sqlite3.connect(target)
+    partial = target.with_name(target.name + ".partial")
     try:
-        source.backup(copy)
-        copy.execute("PRAGMA journal_mode = DELETE")
-    finally:
-        copy.close()
-        source.close()
+        partial.unlink(missing_ok=True)
+        source, copy = sqlite3.connect(config.DB_PATH), sqlite3.connect(partial)
+        try:
+            source.backup(copy)
+            copy.execute("PRAGMA journal_mode = DELETE")
+        finally:
+            copy.close()
+            source.close()
+        os.replace(partial, target)                           # the name appears only when the copy is whole
+        os.chmod(target, stat.S_IREAD)
+    except (OSError, sqlite3.Error) as err:
+        partial.unlink(missing_ok=True)
+        raise RuntimeError(f"Echo did not upgrade {config.DB_PATH.name}, because it could not make its safety copy first ({type(err).__name__}: {err}). "
+                           f"Nothing was changed. Free some disk space or check the folder's permissions, then start again.") from err
 
 
 def init_db() -> None:
     """Create the tables on first start, with sample content unless ECHO_SAMPLE=0.
-    A database from the previous version is upgraded in place; an older or newer one stops with a plain message."""
+    A database from the previous version is upgraded in place; an older or newer one stops with a plain message.
+    A file that is not a readable database stops with one too, and is left exactly as it was."""
     config.DB_PATH.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        _init_db()
+    except sqlite3.OperationalError as err:
+        raise RuntimeError(f"The database {config.DB_PATH} could not be opened or changed ({err}). If the disk is full or another program has it open, fix that and start again. Nothing was discarded.") from err
+    except sqlite3.DatabaseError as err:
+        raise RuntimeError(f"{config.DB_PATH} is not a readable Echo database ({err}). It was left exactly as it is. If it is damaged, restore a backup: see docs/runbooks/backup-recovery.md.") from err
+
+
+def _init_db() -> None:
     with connect() as con:
         con.execute("PRAGMA journal_mode = WAL")
         exists = con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='people'").fetchone() is not None

@@ -5,10 +5,18 @@
 - A person can mute a kind, set the lowest urgency they want, and set quiet hours, for everything or for one product. Muted and too-low-urgency
   notifications are not stored. During quiet hours a notification is held: stored, but not counted or shown as new until the hours end, unless it is urgent.
 - Reading one marks it read. Nothing here sends anything outside Echo. Web push or a native notification would be another delivery channel reading the same rows.
+
+Web push is prepared, not sent. A browser can register a push subscription (stored here, one per device, removed when the account is suspended). What a push would carry is decided by
+`push_payload`: it leaves this computer for the browser vendor's push service, so it says only that something of a kind is waiting, never what: no title, text, name, number, product or
+customer. The page shows the real notification after the person is signed in. Sending needs VAPID keys and an encryption library that are not part of this release (`push_status`).
 """
+import base64
+import ipaddress
 import json
+import secrets
 import sqlite3
 from datetime import datetime, timezone
+from urllib.parse import urlsplit
 
 from app.core import policy
 from app.core.errors import Invalid
@@ -110,3 +118,48 @@ def sweep_deadlines(con: sqlite3.Connection, hours: int = 24) -> int:
         n += notify(con, who, "deadline", f"Due soon: {t['title']}", f"Due {t['due_at']}.", urgency="high" if t["due_at"] < now() else "normal",
                     subject=("task", t["id"]), product_id=t["product_id"], dedupe=f"deadline:{t['id']}:{now()[:10]}")
     return n
+
+
+# --- web push, prepared -----------------------------------------------------------------------------------------------
+
+def push_payload(n: dict) -> dict:
+    """What would be sent to a device's push service for this notification: only that something of this kind is waiting. Nothing from the notification itself is in it."""
+    return {"title": "Echo", "body": f"{policy.NOTIFICATION_KINDS.get(n['kind'], 'Something new')}: open Echo to read it.", "tag": f"echo-{n['kind']}", "url": "./#notifications"}
+
+
+def _b64(value: str, size: int, what: str) -> None:
+    try:
+        raw = base64.urlsafe_b64decode(value + "=" * (-len(value) % 4))
+    except (ValueError, TypeError) as err:
+        raise Invalid(f"The {what} is not valid.") from err
+    if len(raw) != size:
+        raise Invalid(f"The {what} is the wrong length.")
+
+
+def subscribe(con: sqlite3.Connection, pid: str, endpoint: str, p256dh: str, auth: str, agent: str = "") -> dict:
+    """Register this device's push subscription for this person. The address must be an https web address of a push service; the keys must be the right size."""
+    u = urlsplit(endpoint or "")
+    host = (u.hostname or "").lower()
+    try:
+        ipaddress.ip_address(host)
+        literal = True
+    except ValueError:
+        literal = False
+    if u.scheme != "https" or not host or u.username or u.password or len(endpoint) > 500 or literal or host == "localhost" or host.endswith((".local", ".localhost", ".internal", ".lan")) or "." not in host:
+        raise Invalid("A push address is the https address of a browser's push service, by name.")
+    _b64(p256dh, 65, "public key")
+    _b64(auth, 16, "authentication secret")
+    sid = secrets.token_hex(8)
+    con.execute("""INSERT INTO push_subscriptions(id,person_id,endpoint,p256dh,auth,user_agent,created_at) VALUES(?,?,?,?,?,?,?)
+                   ON CONFLICT(endpoint) DO UPDATE SET person_id=excluded.person_id, p256dh=excluded.p256dh, auth=excluded.auth, user_agent=excluded.user_agent""", (sid, pid, endpoint, p256dh, auth, agent[:200], now()))
+    return {"subscribed": True}
+
+
+def unsubscribe(con: sqlite3.Connection, pid: str, endpoint: str) -> int:
+    return con.execute("DELETE FROM push_subscriptions WHERE person_id=? AND endpoint=?", (pid, endpoint)).rowcount     # only one's own
+
+
+def push_status(con: sqlite3.Connection, pid: str) -> dict:
+    return {"subscriptions": con.execute("SELECT COUNT(*) FROM push_subscriptions WHERE person_id=?", (pid,)).fetchone()[0], "sending": False,
+            "blocked_by": "Sending needs a VAPID key pair and a push-encryption library, which this release does not include. Subscriptions are stored for when it does.",
+            "payload_example": push_payload({"kind": "ticket"})}

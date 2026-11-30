@@ -19,7 +19,7 @@ from app.core import config, meta
 from app.core.util import now
 from app.db.session import connect
 from app import ops
-from app.services import ack_service, activity_service, job_service, meeting_service, notification_service, resource_service, ticket_service
+from app.services import ack_service, activity_service, attachment_service, job_service, meeting_service, notification_service, resource_service, ticket_service
 
 
 def _read_mail(con, connector, result: dict, problems: list) -> None:
@@ -75,8 +75,9 @@ def run_once(connector=None) -> dict:
         except Exception as err:
             problems.append(f"[sending] {type(err).__name__}: {err}")
         for label, step in (("acknowledgments", lambda: (ack_service.recover_stuck(con), ack_service.send_prepared(con, connector if state["connected"] else None))),
-                            ("jobs", lambda: (job_service.reap(con), resource_service.sweep_stale(con))),
+                            ("jobs", lambda: (job_service.reap(con), resource_service.sweep_stale(con), job_service.reconcile_money(con))),
                             ("deadlines", lambda: notification_service.sweep_deadlines(con)),
+                            ("attachments", lambda: attachment_service.purge_expired(con)),
                             ("backup", lambda: _backup(con)),
                             ("alerts", lambda: ops.alert(con, ops.health(con, state)))):
             try:                                            # each step on its own: one failing never stops the others

@@ -22,16 +22,16 @@ def tearDownModule():
 
 class InstallableApp(unittest.TestCase):
     def test_the_manifest_describes_a_standalone_app_with_icons_that_exist(self):
-        m = json.loads((FE / "manifest.webmanifest").read_text())
+        m = json.loads((FE / "manifest.webmanifest").read_text(encoding="utf-8"))
         self.assertEqual((m["name"], m["display"], m["start_url"], m["scope"]), ("Echo Employment Agency", "standalone", "./", "./"))
         self.assertTrue({"any", "maskable"} <= {i["purpose"] for i in m["icons"]})
         for icon in m["icons"]:
             self.assertTrue((FE / icon["src"]).read_bytes().startswith(b"\x89PNG"), icon["src"])
         self.assertTrue((FE / "icons/apple-touch-icon.png").exists())
-        self.assertIn('rel="manifest"', (FE / "index.html").read_text())
+        self.assertIn('rel="manifest"', (FE / "index.html").read_text(encoding="utf-8"))
 
     def test_the_service_worker_lists_exactly_the_files_the_page_needs_and_never_touches_the_api(self):
-        sw = (FE / "sw.js").read_text()
+        sw = (FE / "sw.js").read_text(encoding="utf-8")
         listed = set(re.findall(r'"([^"]+)"', sw.split("const ASSETS = [")[1].split("];")[0]))
         wanted = {"./", "index.html", "manifest.webmanifest", "icons/icon-192.png", "icons/icon-512.png"} | {f"css/{p.name}" for p in (FE / "css").glob("*.css")} | {f"js/{p.name}" for p in (FE / "js").glob("*.js")}
         self.assertEqual(listed, wanted)                                       # a new script that is not in the list would be missing when offline
@@ -53,11 +53,11 @@ class InstallableApp(unittest.TestCase):
 class Scripts(unittest.TestCase):
     def test_every_import_points_at_a_file_that_exists(self):
         for js in (FE / "js").glob("*.js"):
-            for target in re.findall(r'from "\./([\w.-]+)"', js.read_text()):
+            for target in re.findall(r'from "\./([\w.-]+)"', js.read_text(encoding="utf-8")):
                 self.assertTrue((FE / "js" / target).exists(), f"{js.name} imports ./{target}")
 
     def test_the_new_screens_are_wired_into_the_menu_and_the_router(self):
-        shell = (FE / "js/shell.js").read_text()
+        shell = (FE / "js/shell.js").read_text(encoding="utf-8")
         for name in ("product", "admin"):
             self.assertIn(f"import * as {name}", shell)
         self.assertIn("product, admin }", shell)
@@ -66,19 +66,19 @@ class Scripts(unittest.TestCase):
         self.assertIn("Alt", shell)
 
     def test_the_wizard_saves_a_draft_and_names_activation_as_off(self):
-        wizard = (FE / "js/onboard.js").read_text()
+        wizard = (FE / "js/onboard.js").read_text(encoding="utf-8")
         self.assertIn("Save as Draft", wizard)
         self.assertIn("Activation is switched off in this release", wizard)
         self.assertNotIn('lifecycle", { method', wizard)                            # the wizard never moves an employee beyond Draft
 
     def test_no_script_writes_a_secret_into_the_page_or_the_cache(self):
         for js in (FE / "js").glob("*.js"):
-            text = js.read_text()
+            text = js.read_text(encoding="utf-8")
             self.assertNotRegex(text, r"localStorage\.setItem\([^)]*(token|password|secret)", js.name)
-        self.assertNotIn("caches", (FE / "js/api.js").read_text())
+        self.assertNotIn("caches", (FE / "js/api.js").read_text(encoding="utf-8"))
 
     def test_the_support_screen_asks_for_release_evidence_before_marking_released(self):
-        support = (FE / "js/support.js").read_text()
+        support = (FE / "js/support.js").read_text(encoding="utf-8")
         self.assertIn("recorded as distributed", support) if False else self.assertIn("Record the release as distributed first", support)
         self.assertIn("release_id", support)
 

@@ -7,7 +7,7 @@ import unittest
 import uuid
 from unittest import mock
 
-from helpers import connect, fresh_database, sign_in, start_app
+from helpers import connect, fresh_database, make_working, sign_in, start_app
 
 from app import intelligence
 from app.core import config, policy
@@ -37,6 +37,7 @@ def humans(con, *ids):
 
 def join_agent(con, call, agent="claude-krish"):
     """What a connected runtime does when it answers a call invitation. With no model connected an invited agent stays invited, and is not in the call."""
+    make_working(con, agent)                 # the runtime only answers for an employee who is Active, and only while activation is on
     return call_service.agent_state(con, call["id"], agent, "joined")
 
 

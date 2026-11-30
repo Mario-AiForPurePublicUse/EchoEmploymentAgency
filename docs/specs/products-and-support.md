@@ -1,6 +1,6 @@
 # Products, monitoring, support and release governance
 
-Version 4.0.0. Code: `services/product_service.py`, `ack_service.py`, `ticket_service.py`, `project_service.py`, `notification_service.py`, `connectors/mail.py`; screens `frontend/js/product.js`, `support.js`. Tests: `tests/integration/test_operations.py` (`Products`, `Acknowledgments`, `Governance`, `Monitoring`, `Access`, `Knowledge`, `Notifications`, `Http`), `test_ainanban.py`.
+Version 4.1.0. Code: `services/product_service.py`, `ack_service.py`, `ticket_service.py`, `project_service.py`, `notification_service.py`, `connectors/mail.py`; screens `frontend/js/product.js`, `support.js`. Tests: `tests/integration/test_operations.py` (`Products`, `Acknowledgments`, `Governance`, `Monitoring`, `Access`, `Knowledge`, `Notifications`, `Http`), `test_ainanban.py`.
 
 Nothing was connected: no mailbox, GitHub, App Store Connect, Google Play, crash service or analytics account. No email was sent. Support tests use a fake mailbox that records what would have been sent.
 
@@ -70,3 +70,19 @@ In-app only. Kinds: messages, meetings, task assignment, completed and blocked w
 ## Product independence
 
 AiNanBan works without Echo. Customers need no Echo account, Tailscale membership, employee credential or access to the company network. The existing AiNanBan link ([ainanban-api-v1.md](../integrations/ainanban-api-v1.md)) carries support and feedback only, behind its own token API. Any future customer-facing support API must be separately secured and must not expose Echo. Private customer memory, calls, calendars, messages, credentials and documents are never sent to Echo.
+
+## Added in 4.1.0
+
+**A ticket reference is not a credential.** A `[SUP-n]` tag, a thread id and a quoted reference are things a sender writes. A message joins an existing ticket only if all of these hold: it references a message stored on that ticket, it comes from that ticket's customer, the provider did not flag the sender unauthenticated, and it arrived at the ticket's own product mailbox. Otherwise it becomes a new ticket in the **review queue** with the reason, the claimed ticket is untouched, no acknowledgment is prepared and the sender is told nothing (no confirmation that a number exists). A person decides: keep it as its own ticket, or add it to the one it claimed. The live mailbox stays disabled until the owner approves it.
+
+**Outbound mail** is a persistent queue: an acknowledgment is `prepared`, `queued`, `attempted` (a send was claimed and started), `sent` (the provider accepted it; **not** a promise of delivery), `failed` (a refusal before sending, retryable) or `uncertain` (it may or may not have gone out; never retried by itself, a person reconciles). One acknowledgment per ticket, none to an automated sender, none that promises a feature, a fix or a date; live sending needs the owner's approval.
+
+**Attachments**: [see the module notes](../../backend/app/services/attachment_service.py): limits, type from content, name cleaning, random storage outside served folders, quarantine, a scanner hook (the built-in check is not an antivirus engine), download only as a file with safe headers by someone who works support and may see the product, retention of 90 days, deletion, archive inspection without unpacking.
+
+**Support by employees later**: an AI employee may draft a reply only if it is Active, has `draft_reply` on its own list, and may open the ticket's product; the draft names its author, is not a reply until a person approves it, and an employee cannot approve. Nothing else writes an outgoing message. A rule-following fixture worker stands in for testing; no employee words are made up.
+
+**Repository reading** (`repo_service`, `connectors/github.py`, `importers/docs.py`): a read-only GitHub reader (only GET; the five documents; the CI result) used only when a person presses Refresh; documents are parsed as text, compared with the accepted reading, held for review with material changes marked, and accepted by a person (an audit whose identifiers were not kept needs an explicit acknowledgment and a reason). Every imported fact says it was imported, from which document and commit. Unavailable, stale, reported and verified are kept apart; a commit, a tag or a release entry is never a distribution, only a release a person recorded with evidence is. Not fetched from real GitHub in this release.
+
+**Product workspace** is the existing Overview and Development views over these records: development version, latest verified build, latest distributed version, repository status and freshness, CI and test results, readiness, milestones, recent activity, pending approvals, blockers, support workload and integration health.
+
+**Independence**: the product and its customers never depend on Echo. Customer-facing text names no internal platform; Echo reads a product's repository and mailbox, never the reverse, and nothing in a product's repository is required to know Echo exists.

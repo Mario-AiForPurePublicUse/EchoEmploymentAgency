@@ -67,11 +67,11 @@ def user_for_token(con: sqlite3.Connection, token: str | None) -> dict | None:
     if not token:
         return None
     row = con.execute(
-        "SELECT s.id AS session_id, s.expires_at, s.last_seen, s.revoked_at, u.login, u.person_id, u.role, p.name "
+        "SELECT s.id AS session_id, s.expires_at, s.last_seen, s.revoked_at, u.login, u.person_id, u.role, u.suspended_at, p.name "
         "FROM sessions s JOIN users u ON u.login = s.user_login JOIN people p ON p.id = u.person_id WHERE s.token_hash=?",
         (_digest(token),)).fetchone()
-    if row is None or row["revoked_at"] or row["expires_at"] <= now():
-        return None
+    if row is None or row["revoked_at"] or row["expires_at"] <= now() or row["suspended_at"]:
+        return None                    # a suspended account is not signed in anywhere, at once: every request, and every open WebSocket on its next check
     if row["last_seen"] <= now(-TOUCH_MINUTES):
         con.execute("UPDATE sessions SET last_seen=? WHERE id=?", (now(), row["session_id"]))
     return {"login": row["login"], "person_id": row["person_id"], "name": row["name"], "role": row["role"], "session_id": row["session_id"]}

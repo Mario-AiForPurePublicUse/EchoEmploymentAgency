@@ -69,7 +69,7 @@ def _duplicates(con: sqlite3.Connection, text: str, skip: int = 0) -> list[dict]
 
 def _message(r: sqlite3.Row) -> dict:
     return {"id": r["id"], "direction": r["direction"], "channel": r["channel"], "message_id": r["message_id"], "in_reply_to": r["in_reply_to"], "sender": r["sender"], "recipient": r["recipient"], "subject": r["subject"],
-            "body": r["body"], "at": r["at"], "state": r["state"], "approved_by": r["approved_by"], "sent_at": r["sent_at"], "error": r["error"]}
+            "body": r["body"], "at": r["at"], "state": r["state"], "approved_by": r["approved_by"], "sent_at": r["sent_at"], "error": r["error"], "drafted_by": r["drafted_by"]}
 
 
 def _ticket(r: sqlite3.Row) -> dict:
@@ -77,7 +77,7 @@ def _ticket(r: sqlite3.Row) -> dict:
             "subject": r["subject"], "status": r["status"], "status_label": policy.TICKET_STATUS[r["status"]], "priority": r["priority"], "requester": r["requester"],
             "assistant_id": r["assistant_id"], "feature_stage": r["feature_stage"], "feature_label": policy.FEATURE_LABEL.get(r["feature_stage"] or "", ""),
             "analysis": json.loads(r["analysis"]), "unread": bool(r["unread"]), "created_at": r["created_at"], "updated_at": r["updated_at"],
-            "product_id": r["product_id"], "assigned_to": r["assigned_to"], "app_version": r["app_version"], "release_id": r["release_id"], "needs_review": r["product_id"] is None}
+            "product_id": r["product_id"], "assigned_to": r["assigned_to"], "app_version": r["app_version"], "release_id": r["release_id"], "needs_review": r["product_id"] is None or bool(r["review_reason"]), "review_reason": r["review_reason"]}
 
 
 def _raw(con: sqlite3.Connection, tid: int) -> sqlite3.Row:
@@ -100,7 +100,7 @@ def get_ticket(con: sqlite3.Connection, tid: int, mark_read: bool = False) -> di
 
 def list_tickets(con: sqlite3.Connection, *, view: str = "queue", category: str | None = None, limit: int = 200, product_id: str | None = None) -> list[dict]:
     """view: queue (unresolved), waiting, resolved, all, or review (no product could be identified, so a person decides). product_id shows one product's tickets."""
-    where = {"queue": "status IN ('open','in_progress')", "waiting": "status='waiting_on_customer'", "resolved": "status IN ('resolved','closed')", "all": "1=1", "review": "product_id IS NULL AND status NOT IN ('resolved','closed')"}
+    where = {"queue": "status IN ('open','in_progress')", "waiting": "status='waiting_on_customer'", "resolved": "status IN ('resolved','closed')", "all": "1=1", "review": "(product_id IS NULL OR review_reason<>'') AND status NOT IN ('resolved','closed')"}
     if view not in where:
         raise Invalid("Choose queue, waiting, resolved, all or review.")
     rows = con.execute(f"SELECT * FROM tickets WHERE {where[view]} AND (? IS NULL OR category=?) AND (? IS NULL OR product_id=?) ORDER BY unread DESC, updated_at DESC LIMIT ?", (category, category, product_id, product_id, limit))
@@ -120,7 +120,7 @@ def counts(con: sqlite3.Connection, product_id: str | None = None) -> dict:
     return {"queue": q("SELECT COUNT(*) FROM tickets WHERE status IN ('open','in_progress')", p), "unread": q("SELECT COUNT(*) FROM tickets WHERE unread=1", p),
             "waiting": q("SELECT COUNT(*) FROM tickets WHERE status='waiting_on_customer'", p),
             "features": q("SELECT COUNT(*) FROM tickets WHERE feature_stage IS NOT NULL AND feature_stage NOT IN ('released','rejected','duplicate','cancelled')", p),
-            "review": con.execute("SELECT COUNT(*) FROM tickets WHERE product_id IS NULL AND status NOT IN ('resolved','closed')").fetchone()[0] if not product_id else 0,
+            "review": con.execute("SELECT COUNT(*) FROM tickets WHERE (product_id IS NULL OR review_reason<>'') AND status NOT IN ('resolved','closed')").fetchone()[0] if not product_id else 0,
             "drafts": con.execute("SELECT COUNT(*) FROM ticket_messages m JOIN tickets t ON t.id=m.ticket_id WHERE m.state='draft'" + p.replace("product_id", "t.product_id"), a).fetchone()[0],
             "failed": con.execute("SELECT COUNT(*) FROM ticket_messages m JOIN tickets t ON t.id=m.ticket_id WHERE m.state='failed'" + p.replace("product_id", "t.product_id"), a).fetchone()[0]}
 
@@ -135,12 +135,12 @@ def _store(con: sqlite3.Connection, tid: int, direction: str, channel: str, mess
 
 
 def _new_ticket(con: sqlite3.Connection, *, source: str, category: str, subject: str, requester: str, assistant_id: str | None = None, thread_key: str = "", body: str = "",
-                product_id: str | None = None) -> int:
+                product_id: str | None = None, review_reason: str = "") -> int:
     stage = "submitted" if category == "feature_request" else None
     analysis = {"duplicates": _duplicates(con, f"{subject} {body}") if stage else [], "feasibility": "", "privacy_security": "", "proposal": "", "prepared_by": "",
                 "note": "No model is connected, so no analysis was prepared. A person writes it for now."} if stage else {}
-    cur = con.execute("INSERT INTO tickets(source,category,subject,requester,assistant_id,thread_key,feature_stage,analysis,created_at,updated_at,product_id) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
-                      (source, category, subject[:200] or "(no subject)", requester, assistant_id, thread_key, stage, json.dumps(analysis), now(), now(), product_id))
+    cur = con.execute("INSERT INTO tickets(source,category,subject,requester,assistant_id,thread_key,feature_stage,analysis,created_at,updated_at,product_id,review_reason) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+                      (source, category, subject[:200] or "(no subject)", requester, assistant_id, thread_key, stage, json.dumps(analysis), now(), now(), product_id, review_reason))
     _announce(con, cur.lastrowid, category, product_id, subject)
     return cur.lastrowid
 
@@ -167,6 +167,89 @@ def _log(con: sqlite3.Connection, tid: int, actor: str, kind: str, summary: str,
         audit_service.record(con, t["assistant_id"], actor, kind, summary, request_id=ticket_key(tid), **fields)
 
 
+def _claims(con: sqlite3.Connection, m: dict) -> list[int]:
+    """Every ticket this message says it belongs to: a [SUP-n] in the subject, a reference to a stored message, the provider's thread. These are claims, not proof:
+    all of them are text the sender wrote (the thread id is derived from those headers), so none of them alone joins a ticket."""
+    found: list[int] = []
+    tag = TAG.search(m["subject"] or "")
+    if tag and con.execute("SELECT 1 FROM tickets WHERE id=?", (int(tag.group(1)),)).fetchone():
+        found.append(int(tag.group(1)))
+    for ref in [m.get("in_reply_to", ""), *m.get("references", [])]:
+        row = ref and con.execute("SELECT ticket_id FROM ticket_messages WHERE message_id=?", (ref,)).fetchone()
+        if row and row["ticket_id"] not in found:
+            found.append(row["ticket_id"])
+    if m.get("thread_id"):
+        row = con.execute("SELECT id FROM tickets WHERE thread_key=?", (m["thread_id"],)).fetchone()
+        if row and row["id"] not in found:
+            found.append(row["id"])
+    return found
+
+
+def _continues(con: sqlite3.Connection, m: dict, product: str | None) -> tuple[int | None, str]:
+    """Which ticket, if any, this message may join, or why it was held. A message joins a ticket only if ALL of these hold:
+    it references a message that is stored on that ticket (a Message-ID only the people who received that mail know), it comes from the ticket's own customer,
+    the provider did not flag the sender as unauthenticated, and it arrived at the mailbox of the ticket's product.
+    Anything else that claims a ticket becomes a new ticket in the review queue, leaves the claimed ticket untouched, gets no acknowledgment, and says nothing to the sender."""
+    claimed = _claims(con, m)
+    if not claimed:
+        return None, ""
+    sender, why = m["from_addr"].lower(), []
+    for tid in claimed:
+        t = con.execute("SELECT requester, product_id, assistant_id FROM tickets WHERE id=?", (tid,)).fetchone()
+        refs = {r for r in [m.get("in_reply_to", ""), *m.get("references", [])] if r}
+        referenced = bool(refs) and any(con.execute("SELECT 1 FROM ticket_messages WHERE ticket_id=? AND message_id=?", (tid, r)).fetchone() for r in refs)
+        problems = []
+        if not referenced:
+            problems.append("it does not reference a message of that ticket")
+        if t["assistant_id"] or sender != t["requester"].lower():
+            problems.append("the sender is not that ticket's customer")
+        if m.get("authenticated") is False:
+            problems.append("the provider could not verify the sender")
+        if t["product_id"] != product:
+            problems.append("it arrived at a different mailbox than that ticket's product")
+        if not problems:
+            return tid, ""
+        why.append(f"{ticket_key(tid)}: {'; '.join(problems)}")
+    return None, "It claims to continue " + " / ".join(why) + ". It was kept apart so it cannot change or read that ticket."
+
+
+def resolve_review(con: sqlite3.Connection, tid: int, by: str, action: str, into: int | None = None) -> dict:
+    """A person decides about a held message after looking at it: keep it as its own ticket, or add it to the ticket it claimed. Adding it is the person's decision, not the sender's."""
+    t = _raw(con, tid)
+    if org_service.get_person(con, by)["kind"] != "human":
+        raise Forbidden("Only a person can decide about a held message.")
+    if not t["review_reason"]:
+        raise Invalid("That ticket is not being held for review.")
+    if action == "keep":
+        con.execute("UPDATE tickets SET review_reason='', updated_at=? WHERE id=?", (now(), tid))
+    elif action == "merge":
+        target = _raw(con, into or 0)
+        if target["id"] == tid:
+            raise Invalid("Choose another ticket to add it to.")
+        con.execute("UPDATE ticket_messages SET ticket_id=? WHERE ticket_id=?", (target["id"], tid))
+        con.execute("UPDATE tickets SET unread=1, updated_at=? WHERE id=?", (now(), target["id"]))
+        con.execute("UPDATE tickets SET status='closed', review_reason='', updated_at=? WHERE id=?", (now(), tid))
+    else:
+        raise Invalid("Choose keep or merge.")
+    activity_service.record_decision(con, by, "ticket_review", "ticket", tid, action, f"into {ticket_key(into)}" if action == "merge" else "")
+    activity_service.record(con, by, "ticket_review", "ticket", tid, f"{org_service.get_person(con, by)['name']} {'kept' if action == 'keep' else 'added'} the held message {ticket_key(tid)}" + (f" to {ticket_key(into)}." if action == "merge" else " as its own ticket."))
+    return get_ticket(con, tid)
+
+
+def _attach(con: sqlite3.Connection, tid: int, m: dict) -> None:
+    """The files that came with the email. Each is checked on its own (attachment_service); one that cannot even be handled is written down and does not lose the message."""
+    from app.services import attachment_service
+    for a in m.get("attachments") or []:
+        con.execute("SAVEPOINT attachment")
+        try:
+            attachment_service.receive(con, tid, a.get("filename", ""), a.get("content_type", ""), a.get("data", b""))
+            con.execute("RELEASE attachment")
+        except Exception as err:
+            con.execute("ROLLBACK TO attachment")
+            con.execute("RELEASE attachment")
+            activity_service.record(con, "system", "attachment_unreadable", "ticket", tid, f"An attachment could not be handled and was skipped: {type(err).__name__}: {err}")
+
+
 def ingest_email(con: sqlite3.Connection, m: dict) -> tuple[dict | None, str]:
     """One incoming email. Returns (ticket, what happened): created | replied | duplicate | ignored."""
     if m["from_addr"] == config.support_address():
@@ -174,35 +257,22 @@ def ingest_email(con: sqlite3.Connection, m: dict) -> tuple[dict | None, str]:
     seen = con.execute("SELECT ticket_id FROM ticket_messages WHERE message_id=?", (m["message_id"],)).fetchone()
     if seen:
         return get_ticket(con, seen["ticket_id"]), "duplicate"
-    tid = None
-    tag = TAG.search(m["subject"] or "")
-    if tag and con.execute("SELECT 1 FROM tickets WHERE id=?", (int(tag.group(1)),)).fetchone():
-        tid = int(tag.group(1))
-    if tid is None:
-        for ref in [m.get("in_reply_to", ""), *m.get("references", [])]:
-            row = ref and con.execute("SELECT ticket_id FROM ticket_messages WHERE message_id=?", (ref,)).fetchone()
-            if row:
-                tid = row["ticket_id"]
-                break
-    if tid is None and m.get("thread_id"):
-        row = con.execute("SELECT id FROM tickets WHERE thread_key=?", (m["thread_id"],)).fetchone()
-        tid = row["id"] if row else None
-    if tid is not None:
-        owner = con.execute("SELECT assistant_id, requester FROM tickets WHERE id=?", (tid,)).fetchone()
-        if owner["assistant_id"] and m["from_addr"] != owner["requester"].lower():
-            tid = None                     # a stranger's email cannot join a ticket that belongs to an assistant, where it would be shown as the customer's own words
+    product = product_service.product_for(con, to_address=m.get("mailbox") or "")          # from the mailbox Echo read it from, never from a header the sender wrote
+    tid, held = _continues(con, m, product)
     if tid is not None:
         _store(con, tid, "in", "email", m["message_id"], m["body"], sender=m["from_addr"], recipient=m["to_addr"], subject=m["subject"], in_reply_to=m.get("in_reply_to", ""), at=m["at"])
         con.execute("UPDATE tickets SET unread=1, status=CASE WHEN status IN ('waiting_on_customer','resolved') THEN 'open' ELSE status END WHERE id=?", (tid,))
         activity_service.record(con, "system", "support_reply_detected", "ticket", tid, f"A reply arrived on {ticket_key(tid)}.")
         _log(con, tid, "customer", "support_communication", f"A reply by email arrived on {ticket_key(tid)}.", permission="mailbox", sources=["support mailbox"])
         _tell(con, tid, "ticket.update")
+        _attach(con, tid, m)
         return get_ticket(con, tid), "replied"
     category = classify(m["subject"], m["body"])
-    product = product_service.product_for(con, to_address=m.get("mailbox") or "")          # from the mailbox Echo read it from, never from a header the sender wrote
-    tid = _new_ticket(con, source="email", category=category, subject=m["subject"], requester=m["from_addr"], thread_key=m.get("thread_id", ""), body=m["body"], product_id=product)
+    tid = _new_ticket(con, source="email", category=category, subject=m["subject"], requester=m["from_addr"], thread_key=m.get("thread_id", ""), body=m["body"], product_id=product,
+                      review_reason=held)
     _store(con, tid, "in", "email", m["message_id"], m["body"], sender=m["from_addr"], recipient=m["to_addr"], subject=m["subject"], at=m["at"])
-    activity_service.record(con, "system", "ticket_created", "ticket", tid, f"{ticket_key(tid)} was created from an email: {m['subject'][:80]} ({policy.TICKET_CATEGORIES[category]})." + ("" if product else " No product could be identified, so it is in the review queue."))
+    activity_service.record(con, "system", "ticket_created", "ticket", tid, f"{ticket_key(tid)} was created from an email: {m['subject'][:80]} ({policy.TICKET_CATEGORIES[category]})." + ("" if product else " No product could be identified, so it is in the review queue.") + (f" Held for review: {held}" if held else ""))
+    _attach(con, tid, m)
     from app.services import ack_service
     ack_service.prepare(con, tid, m)
     return get_ticket(con, tid), "created"
@@ -319,10 +389,18 @@ def set_category(con: sqlite3.Connection, tid: int, category: str, by: str) -> d
 
 
 def draft_reply(con: sqlite3.Connection, tid: int, body: str, by: str) -> dict:
-    """A reply is first a draft. Nothing is sent until a person approves it."""
+    """A reply is first a draft. Nothing is sent until a person approves it.
+    A person may draft. An AI employee may draft only if it is Active, has the draft_reply tool on its own list, and may open the ticket's product: otherwise it is refused and the refusal
+    is recorded. An employee's draft says so (drafted_by), is not a reply until a person approves it, and cannot be approved by the employee or any other employee. Nothing in Echo writes
+    in an employee's name any other way: no model is connected, so no employee words exist unless a worker produced them and this function was called for it."""
     t = _ticket(_raw(con, tid))
     if not body.strip():
         raise Invalid("A reply cannot be empty.")
+    if org_service.get_person(con, by)["kind"] == "agent":
+        from app.services import harness_service
+        harness_service.authorize(con, by, "draft_reply")
+        if t["product_id"] and not product_service.can_access(con, by, t["product_id"]):
+            raise Forbidden(f"{org_service.get_person(con, by)['name']} does not have access to that product, so cannot draft in its tickets.")
     last = con.execute("SELECT message_id, in_reply_to FROM ticket_messages WHERE ticket_id=? AND direction='in' ORDER BY id DESC LIMIT 1", (tid,)).fetchone()
     channel = "email" if t["source"] == "email" else "api"
     plain = re.sub(r"^(re:\s*)+", "", TAG.sub("", t["subject"]), flags=re.I).strip()
@@ -330,6 +408,8 @@ def draft_reply(con: sqlite3.Connection, tid: int, body: str, by: str) -> dict:
     message_id = f"<echo-{uuid.uuid4().hex}@{config.support_address().split('@')[-1]}>" if channel == "email" else f"echo:{uuid.uuid4().hex}"
     m = _store(con, tid, "out", channel, message_id, body, sender=config.support_address() if channel == "email" else "support", recipient=t["requester"],
                subject=subject, in_reply_to=last["message_id"] if last else "", state="draft")
+    con.execute("UPDATE ticket_messages SET drafted_by=? WHERE id=?", (by, m["id"]))
+    m["drafted_by"] = by
     activity_service.record(con, by, "support_draft", "ticket", tid, f"{org_service.get_person(con, by)['name']} drafted a reply on {t['key']}.")
     _log(con, tid, by, "support_communication", f"A reply was drafted on {t['key']}. It has not been sent.", permission="support")
     return m
@@ -348,6 +428,8 @@ def approve_reply(con: sqlite3.Connection, message_id: int, by: str, connector=N
     m = con.execute("SELECT * FROM ticket_messages WHERE id=? AND direction='out'", (message_id,)).fetchone()
     if m is None:
         raise NotFound("That reply does not exist.")
+    if org_service.get_person(con, by)["kind"] != "human":
+        raise Forbidden("Only a person can approve a reply to a customer. An employee cannot approve its own draft or anyone else's.")          # before anything changes
     if not con.execute("UPDATE ticket_messages SET state='approved', approved_by=? WHERE id=? AND state='draft'", (by, message_id)).rowcount:
         raise Conflict("This reply was already decided. Nothing was changed.")           # the draft is claimed in one step, so two clicks at once approve it once
     t = _ticket(_raw(con, m["ticket_id"]))

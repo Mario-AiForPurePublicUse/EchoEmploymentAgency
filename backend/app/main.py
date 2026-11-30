@@ -18,7 +18,7 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.api.routes import (admin, announcements, approvals, assistants, autopilot, calls, changelog, device_bridge, employees, ext_v1, knowledge, meetings, chat, health, home, memory, models,
-                            notifications, people, products, projects, registry, session, support, tasks, usage)
+                            notifications, people, products, projects, registry, session, signalling, support, tasks, usage)
 from app.core import auth, config
 from app.core import policy
 from app.core.errors import Conflict, ExtError, Failure, Forbidden, Invalid, NotFound
@@ -36,6 +36,8 @@ async def lifespan(_app: FastAPI):
     with connect() as con:                       # expired transcripts go at start-up too, whether or not the worker is on
         from app.services import meeting_service
         meeting_service.purge_expired(con)
+        from app.services import job_service
+        job_service.reap(con)                    # start-up recovery: a job whose worker died with the server is settled by the rules that apply now (activation, emergency stop)
     worker = None
     if config.worker_enabled():
         from app.background import Worker
@@ -49,7 +51,7 @@ async def lifespan(_app: FastAPI):
 app = FastAPI(title="Echo Employment Agency", lifespan=lifespan)
 
 for module in (health, session, people, chat, calls, announcements, autopilot, usage, assistants, support, meetings, tasks, approvals, memory, home, models, changelog,
-               employees, registry, products, notifications, knowledge, projects, admin):
+               employees, registry, products, notifications, knowledge, projects, admin, signalling):
     app.include_router(module.router, prefix="/api")
 app.include_router(ext_v1.router, prefix="/api")          # the AiNanban API has its own token authentication and its own error envelope
 app.include_router(device_bridge.router, prefix="/api")   # the device bridge has its own credential: a bearer token for one approved device
@@ -132,6 +134,40 @@ async def _bad_request(request: Request, exc: RequestValidationError):
     return _answer(422, f"{field}: {first['msg']}")
 
 
+def _same_site(origin: str, request: Request) -> bool:
+    from urllib.parse import urlsplit
+    return urlsplit(origin).netloc == request.headers.get("host") or origin.rstrip("/") in config.allowed_origins()
+
+
+@app.middleware("http")
+async def refuse_other_sites(request: Request, call_next):
+    """A page on another site must not be able to make the visitor's browser change anything here with their sign-in cookie. The cookie is SameSite=Strict already; this is the second,
+    independent check: a state-changing request from a browser names where it came from (Origin), and it must be this server's own address or one the owner listed. Requests with no
+    Origin (a script, a phone app, a test) carry no browser cookie from another site, and a browser that says Sec-Fetch-Site: cross-site is refused even without one."""
+    path = request.url.path
+    if request.method in ("POST", "PUT", "PATCH", "DELETE") and path.startswith("/api/") and not path.startswith((EXT_PREFIX, DEVICE_PREFIX)):
+        origin = request.headers.get("origin")
+        if (origin and not _same_site(origin, request)) or (not origin and request.headers.get("sec-fetch-site") == "cross-site"):
+            return _answer(403, "This request came from another web page, so it was not allowed.")
+    return await call_next(request)
+
+
+@app.middleware("http")
+async def compatible_client(request: Request, call_next):
+    """A copy of the page kept by a browser or an installed app from before an update may speak to an API that has since changed. Every request from the page says which API level it
+    was written for (X-Echo-Client); if that is not this server's level it is refused with 426 and a message, never half-answered, and the page then clears what it saved and reloads.
+    A request with no such header (a script, a test) is not a page and is answered normally."""
+    path = request.url.path
+    client = request.headers.get("x-echo-client")
+    if path.startswith("/api/") and not path.startswith((EXT_PREFIX, DEVICE_PREFIX)) and client is not None and client != config.API_COMPAT:
+        return JSONResponse({"detail": "This copy of Echo is out of date and cannot talk to the server any more. It will reload to get the new one.", "code": "client_out_of_date"},
+                            status_code=426, headers={"X-Echo-Api": config.API_COMPAT})
+    response = await call_next(request)
+    if path.startswith("/api/"):
+        response.headers["X-Echo-Api"] = config.API_COMPAT
+    return response
+
+
 @app.middleware("http")
 async def sign_in_gate(request: Request, call_next):
     """Every call to the API needs the cookie a correct password earns, apart from the sign-in itself.
@@ -149,7 +185,8 @@ async def sign_in_gate(request: Request, call_next):
 @app.middleware("http")
 async def no_cache(request: Request, call_next):
     response = await call_next(request)
-    response.headers["Cache-Control"] = "no-cache"
+    if "cache-control" not in response.headers:                  # a route that asked for something stricter (a download: no-store) keeps it
+        response.headers["Cache-Control"] = "no-cache"
     return response
 
 

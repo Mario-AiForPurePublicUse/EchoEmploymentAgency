@@ -177,18 +177,21 @@ class Interruptions(unittest.TestCase):
 
 class NoLoops(unittest.TestCase):
     def test_agents_cannot_keep_triggering_each_other(self):
+        """An employee naming another wakes nobody (only a person's words, or a structured invitation, do); and an employee that volunteers is still stopped by the loop guard."""
+        wake_refused = lambda who: [("drop", who, "an employee cannot wake another by speaking its name")]
         c, _ = room()
         c.hear("krish", "Ana, what do you think?")
         self.assertEqual(kinds(c.propose("ana", "Bo should check the schedule risks first.", c.turn)), [("speak", "ana")])
-        self.assertEqual(kinds(c.hear("ana", "Bo, please check the schedule risks first.", human=False)), [("wake", "bo", "addressed_by_agent")])
-        self.assertEqual(c.hear("ana", "Bo should check the schedule risks first.", human=False), [])          # only speaking to someone wakes them, not talking about them
+        self.assertEqual(kinds(c.hear("ana", "Bo, please check the schedule risks first.", human=False)), wake_refused("ana"))
+        self.assertEqual(c.hear("ana", "Bo should check the schedule risks first.", human=False), [])          # talking about someone wakes nobody either
+        self.assertEqual(list(c.woken), ["ana"])                                                                 # Bo was never woken
         c.finished("ana")
         self.assertEqual(kinds(c.propose("bo", "Ana asked me to check; the risks are low overall.", c.turn)), [("speak", "bo")])
-        self.assertEqual(kinds(c.hear("bo", "Ana, does that match what you saw?", human=False)), [("wake", "ana", "addressed_by_agent")])
+        self.assertEqual(kinds(c.hear("bo", "Ana, does that match what you saw?", human=False)), wake_refused("bo"))
         c.finished("bo")
         self.assertEqual(c.chain, 2)
-        self.assertEqual(kinds(c.propose("ana", "Yes, that matches what I saw earlier.", c.turn)), [("drop", "ana", "loop guard")])
-        self.assertEqual(kinds(c.hear("claude-krish", "Ana, what about you?", human=False)), [("drop", "claude-krish", "loop guard")])
+        self.assertEqual(kinds(c.propose("bo", "One more point from me about the schedule risks.", c.turn)), [("drop", "bo", "loop guard")])      # nobody woke Bo: it only volunteers
+        self.assertEqual(kinds(c.hear("claude-krish", "Ana, what about you?", human=False)), wake_refused("claude-krish"))
 
     def test_a_person_speaking_again_resets_the_chain(self):
         c, _ = room()

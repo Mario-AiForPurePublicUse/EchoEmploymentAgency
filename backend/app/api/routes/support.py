@@ -1,4 +1,5 @@
 from fastapi import APIRouter, Depends
+from fastapi.responses import FileResponse
 
 from app import background
 from app.api.deps import current_user, requires
@@ -6,7 +7,7 @@ from app.connectors import mail
 from app.core import config, meta
 from app.db.session import connect
 from app.schemas.support import AnalysisIn, DraftIn, StageIn, TicketPatch
-from app.services import ticket_service
+from app.services import attachment_service, ticket_service
 
 router = APIRouter()
 SUPPORT = "Only the administrator can work the support queue."
@@ -83,3 +84,26 @@ def stage(tid: int, body: StageIn, user: dict = Depends(current_user)):
 def poll():
     """Read the mailbox and send approved replies now, instead of waiting for the next cycle."""
     return background.run_once()
+
+
+@router.get("/support/tickets/{tid}/attachments")
+def attachments(tid: int, user: dict = Depends(requires("support", SUPPORT))):
+    """What came with the emails of this ticket, and what became of each. The sender's file name is text to show, never a path."""
+    with connect() as con:
+        return {"items": attachment_service.for_ticket(con, tid, user["person_id"]), "limits": {"max_bytes": attachment_service.MAX_BYTES, "per_ticket": attachment_service.MAX_PER_TICKET,
+                                                                                               "days": attachment_service.ATTACHMENT_DAYS}}
+
+
+@router.get("/support/tickets/{tid}/attachments/{aid}")
+def download(tid: int, aid: str, user: dict = Depends(requires("support", SUPPORT))):
+    """Only a clean attachment, only for someone who works support and may see the ticket's product, and always as a download: never shown in the page."""
+    with connect() as con:
+        path, a = attachment_service.open_for_download(con, tid, aid, user["person_id"])
+    return FileResponse(path, media_type="application/octet-stream", content_disposition_type="attachment", filename=a["safe_name"],
+                        headers={"X-Content-Type-Options": "nosniff", "Content-Security-Policy": "sandbox; default-src 'none'", "Cache-Control": "private, no-store", "Referrer-Policy": "no-referrer"})
+
+
+@router.delete("/support/tickets/{tid}/attachments/{aid}")
+def delete_attachment(tid: int, aid: str, user: dict = Depends(requires("support", SUPPORT))):
+    with connect() as con:
+        return attachment_service.delete(con, tid, aid, user["person_id"])

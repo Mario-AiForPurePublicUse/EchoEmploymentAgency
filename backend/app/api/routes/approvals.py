@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Body, Depends, Request
 
 from app.api.deps import current_user, idempotency_key, requires
 from app.core import idempotency
@@ -29,3 +29,10 @@ def decisions(limit: int = 50, user: dict = Depends(current_user)):
     """The decision log, newest first. It can only be added to."""
     with connect() as con:
         return {"items": activity_service.decisions(con, max(1, min(limit, 200)), viewer=user["person_id"])}
+
+
+@router.post("/approvals/{aid}/revoke")
+def revoke(aid: int, body: dict = Body(default={}), user: dict = Depends(requires("approvals", APPROVALS))):
+    """Withdraw an approval that has not been used yet."""
+    with connect() as con:
+        return approval_service.revoke(con, aid, user["person_id"], str(body.get("note", "")))

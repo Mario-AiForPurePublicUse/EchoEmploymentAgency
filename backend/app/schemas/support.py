@@ -71,7 +71,8 @@ class ConsentIn(BaseModel):
 class SegmentIn(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
     text: str = Field(min_length=1, max_length=2000)
-    source: str = Field(default="speech", pattern="^(speech)$")
+    source: str = Field(default="speech", pattern="^(speech|synthesized)$")
+    final: bool = True                       # False for a partial transcript the recognizer may still change: it is shown, never stored or acted on
 
 
 class ItemIn(BaseModel):

@@ -173,6 +173,7 @@ LIFECYCLE_NEXT = {
     "suspended": ("approved", "retired"),
     "retired": (),
 }
+FIXTURE_PREFIX = "fixture-"                                          # a person id that starts like this is a test identity: it may run only reference work, and is shown as a fixture
 WORKING_STATES = ("active",)                                            # may claim jobs, call a model, speak in a call
 PRESENT_STATES = ("approved", "active", "paused", "maintenance")        # may be in conversations and send text. A draft, suspended or retired employee may not.
 QUALIFICATION_TESTS = {
@@ -241,6 +242,7 @@ RUNTIMES = ("llama.cpp", "ollama", "openai-compatible", "mlx", "faster-whisper",
 PAIRING_MINUTES = 15
 DEVICE_SCOPES = {"heartbeat": "Report that it is alive and how busy it is.", "capabilities": "Report what it can run.", "work:claim": "Take inference work Echo assigned to it.",
                  "work:report": "Send results and progress for that work."}
+WORK_KIND = r"^(inference|reference\.[a-z0-9_]{1,40})$"       # the kinds of job a device can be approved to take. Agents' tool work is never one of them.
 PROVIDER_KINDS = {"mock": "Deterministic test provider", "anthropic": "Anthropic Claude API", "claude-agent-sdk": "Claude Agent SDK", "openai-compatible": "Local OpenAI-compatible endpoint",
                   "llama.cpp": "llama.cpp server", "ollama": "Ollama", "mobile-bridge": "Mobile inference bridge"}
 

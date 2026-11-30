@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Depends, Request, Response
 
 from app.api.deps import current_user
-from app.core import auth
+from app.core import auth, config
 from app.core.errors import Invalid, NotFound
 from app.db.session import connect
 from app.schemas.session import LoginIn, PasswordChange, PreferencesIn
@@ -38,11 +38,15 @@ def login(body: LoginIn, request: Request, response: Response):
             activity_service.record(con, "system", "sign_in_failed", "account", body.login.strip().lower()[:80], f"A sign-in failed from {address}.")
             con.commit()          # keep the record even though the request ends in an error
             raise Invalid("That name or password is not right. Try again.")
+        if row["suspended_at"]:                    # said only to someone who knew the password
+            activity_service.record(con, row["person_id"], "sign_in_refused", "account", row["login"], f"A sign-in to the suspended account {row['login']} from {address} was refused.")
+            con.commit()
+            raise Invalid("This account is suspended. Ask the administrator.")
         token, session_id = auth.start_session(con, row["login"], row["session_days"], address, request.headers.get("user-agent", ""))
         activity_service.record(con, row["person_id"], "sign_in", "account", row["login"], f"{row['name']} signed in from {address}.")
         user = account_service.payload(con, {"login": row["login"]})
         days = row["session_days"]
-    response.set_cookie(auth.COOKIE, token, max_age=days * 86400, httponly=True, samesite="strict", secure=request.url.scheme == "https", path="/")
+    response.set_cookie(auth.COOKIE, token, max_age=days * 86400, httponly=True, samesite="strict", secure=config.is_https(request.url.scheme, request.client.host if request.client else "", request.headers.get("x-forwarded-proto", "")), path="/")
     return {"user": user}
 
 

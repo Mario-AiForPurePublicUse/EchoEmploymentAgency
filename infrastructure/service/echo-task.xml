@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="UTF-16"?>
-<!-- Keeps Echo running on Windows, started when the owner signs in and restarted if it stops. A template: nothing here is installed by Echo.
+<!-- Keeps Echo running on Windows, started when the owner signs in. A template: nothing here is installed by Echo.
+     Restarts are bounded twice over: the launcher's --supervise (at most 5 restarts in 10 minutes, none for a failure to start, then it exits with 0 and leaves data\crash-loop.json),
+     and Task Scheduler's own RestartOnFailure below (3 tries, one minute apart, only after a non-zero exit). After a crash loop: read the log, fix, then run Echo.bat start --reset-crash-loop.
      Replace C:\PATH\TO\Echo-Employment-Agency with the real folder, then in a terminal:
        schtasks /Create /TN "Echo Employment Agency" /XML echo-task.xml
      To remove it:  schtasks /Delete /TN "Echo Employment Agency" /F -->
@@ -9,13 +11,13 @@
     <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
     <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
     <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
-    <RestartOnFailure><Interval>PT1M</Interval><Count>999</Count></RestartOnFailure>
+    <RestartOnFailure><Interval>PT1M</Interval><Count>3</Count></RestartOnFailure>
     <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
   </Settings>
   <Actions>
     <Exec>
       <Command>py</Command>
-      <Arguments>-3 "C:\PATH\TO\Echo-Employment-Agency\scripts\echo.py" start --host tailscale</Arguments>
+      <Arguments>-3 "C:\PATH\TO\Echo-Employment-Agency\scripts\echo.py" start --host tailscale --supervise</Arguments>
       <WorkingDirectory>C:\PATH\TO\Echo-Employment-Agency</WorkingDirectory>
     </Exec>
   </Actions>

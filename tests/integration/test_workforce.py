@@ -17,6 +17,7 @@ from app.services import (approval_service, call_service, channel_service, chat_
                           inference_service, model_registry_service as registry, product_service, resource_service, routing_service, scheduler_service)
 
 ON = {"ECHO_ALLOW_ACTIVATION": "1"}
+OFF = {"ECHO_ALLOW_ACTIVATION": "0"}
 
 
 def draft(con, name="Ana Lyst", **extra):
@@ -96,7 +97,7 @@ class Employees(unittest.TestCase):
             qualify(con, pid, method="simulated")
             employee_service.transition(con, "krish", pid, "awaiting_approval")
             employee_service.transition(con, "krish", pid, "approved")
-            with self.assertRaises(Forbidden) as off:
+            with mock.patch.dict(os.environ, OFF), self.assertRaises(Forbidden) as off:
                 employee_service.transition(con, "krish", pid, "active")
             self.assertIn("switched off", str(off.exception))
             with mock.patch.dict(os.environ, ON), self.assertRaises(Invalid) as sim:
@@ -196,7 +197,7 @@ class Inference(unittest.TestCase):
             pid = employ(con, "Ana Lyst", provider="anthropic")
             with self.assertRaises(Failure) as e:
                 inference_service.invoke(con, pid, "hello")
-            self.assertEqual((e.exception.stage, e.exception.code), ("provider", "not_connected"))
+            self.assertEqual((e.exception.stage, e.exception.code), ("budget", "pricing_unknown"))       # spending controls come first: an unpriced paid provider is refused before it is even asked
             self.assertEqual(con.execute("SELECT COUNT(*) FROM usage").fetchone()[0], 0)
             bare = employ(con, "Bo Ring", provider="mock")
             employee_service.configure(con, "krish", bare, {"provider": ""})
@@ -498,14 +499,15 @@ class Channels(unittest.TestCase):
             queue(con, ana, 2)
             held = job_service.claim(con, "w1")
             queue(con, bo, 1)
-            self.assertEqual(channel_service.emergency_stop(con, "krish")["ended"], 3)
+            out = channel_service.emergency_stop(con, "krish")
+            self.assertEqual((out["ended"], out["held"]), (1, 2))                                        # the running job ends; the two still queued are held, not destroyed
             self.assertTrue(job_service.stopped(con))
             self.assertIsNone(job_service.claim(con, "w2"))
             with self.assertRaises(Forbidden):
                 queue(con, bo, 1)
             with self.assertRaises(Conflict):
                 job_service.complete(con, held["id"], held["lease_token"], {})
-            channel_service.clear_emergency_stop(con, "krish")
+            channel_service.clear_emergency_stop(con, "krish", held="cancel")
             queue(con, bo, 1)
             self.assertIsNotNone(job_service.claim(con, "w3"))
 

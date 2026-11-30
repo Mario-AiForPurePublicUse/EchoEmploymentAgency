@@ -73,3 +73,10 @@ Apply it to the new screens first (`product.js`, `admin.js`, `onboard.js`, `noti
 A manual review of the new screens against the same categories found and fixed: a block element inside a paragraph that left a loading bar on screen (Administration), a header chip clipped on a phone, label and value columns too narrow on a phone, and a crowded account row now holding the bell. Remaining: the account row at the foot of the menu is tight at the default menu width, and the tables on Administration, Computing and Models are wide and scroll sideways inside their card on a phone.
 
 Attribution: the Unslop skill is by Damir Sokolovsky (@heydamir), licensed CC BY 4.0, https://github.com/heydamir/unslop. Nothing from it is copied into this repository yet.
+
+## 4.1.0: the screens were kept, and Unslop was used by hand
+
+No screen was redesigned and no glass or new visual style was introduced. The two new Administration tabs (Costs, Access) and the repository and support panels reuse the existing components (`ucard`, tables, pills, the shared form dialog) and were looked at in the dark theme with no console errors. Light and dark are both first-class and unchanged. The call screen gained nothing visible except a line about call audio and speaking indicators on the existing tiles.
+
+Unslop is still not installed and none of its scripts were run. Its principles were applied by hand while reviewing the new screens: say what is true in plain words (every state names its real cause; "Switched off" is shown as a state, not hidden), do not decorate empty states, keep one voice, and never show a number nobody recorded. Provenance is unchanged: https://github.com/heydamir/unslop, revision `620163eedb3529d9cd23a3994ed8d287d06f760d` (2026-11-15), CC BY 4.0, credit kept. Installing it for this project only (the steps above) still needs the owner's approval.
+

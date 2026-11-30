@@ -255,18 +255,18 @@ class Tickets(unittest.TestCase):
                                     ("Thanks", "I love the app, thank you for the great experience", "feedback"), ("Idea", "Please add a widget. It would be great", "feature_request")):
             self.assertEqual(ticket_service.classify(subject, body), want, subject)
 
-    def test_replies_are_found_by_tag_by_message_id_and_by_thread(self):
+    def test_a_reply_joins_a_ticket_only_when_it_references_one_of_its_messages_and_comes_from_its_customer(self):
         with fresh_database(sample=False):
             with connect() as con:
                 first, _ = ticket_service.ingest_email(con, email("Cannot sign in", "I get an error.", message_id="<a1@x>", thread_id="T1"))
                 key_ = first["key"]
-                by_tag, w1 = ticket_service.ingest_email(con, email(f"Re: Cannot sign in [{key_}]", "Still broken", message_id="<a2@x>", thread_id="T9"))
                 by_id, w2 = ticket_service.ingest_email(con, email("Re: Cannot sign in", "Any news?", message_id="<a3@x>", thread_id="T8", in_reply_to="<a1@x>"))
+                self.assertEqual((w2, by_id["id"]), ("replied", first["id"]))
+                by_tag, w1 = ticket_service.ingest_email(con, email(f"Re: Cannot sign in [{key_}]", "Still broken", message_id="<a2@x>", thread_id="T9"))
                 by_thread, w3 = ticket_service.ingest_email(con, email("Cannot sign in", "Hello?", message_id="<a4@x>", thread_id="T1"))
-                self.assertEqual((w1, w2, w3), ("replied", "replied", "replied"))
-                self.assertEqual({by_tag["id"], by_id["id"], by_thread["id"]}, {first["id"]})
-                self.assertEqual(con.execute("SELECT COUNT(*) FROM tickets").fetchone()[0], 1)
-                self.assertEqual(con.execute("SELECT COUNT(*) FROM ticket_messages").fetchone()[0], 4)
+                self.assertEqual((w1, w3), ("created", "created"))                          # a tag or a thread id alone is only a claim: held for review, the ticket untouched
+                self.assertTrue(by_tag["needs_review"] and by_thread["needs_review"])
+                self.assertEqual(con.execute("SELECT COUNT(*) FROM ticket_messages WHERE ticket_id=?", (first["id"],)).fetchone()[0], 2)
 
     def test_a_reply_reopens_a_ticket_that_was_waiting_on_the_customer(self):
         with fresh_database(sample=False):
@@ -274,7 +274,7 @@ class Tickets(unittest.TestCase):
                 t, _ = ticket_service.ingest_email(con, email(message_id="<b1@x>", thread_id="T"))
                 ticket_service.set_status(con, t["id"], "waiting_on_customer", "krish")
                 con.execute("UPDATE tickets SET unread=0")
-                after, _ = ticket_service.ingest_email(con, email("Re: crash", "Here are the details.", message_id="<b2@x>", thread_id="T"))
+                after, _ = ticket_service.ingest_email(con, email("Re: crash", "Here are the details.", message_id="<b2@x>", thread_id="T", in_reply_to="<b1@x>"))
                 self.assertEqual((after["status"], after["unread"]), ("open", True))
 
     def test_our_own_outgoing_mail_is_ignored(self):
@@ -632,10 +632,15 @@ class Features(unittest.TestCase):
                 self.assertEqual(ticket_service.set_category(con, t["id"], "feature_request", "krish")["feature_stage"], "submitted")
 
     def test_nothing_in_the_backend_runs_git_or_deploys(self):
-        """No approved feature, or anything else, can commit, push or deploy: no code path runs a program or git at all."""
+        """No approved feature, or anything else, can commit, push or deploy. The one place that runs a program at all is the sandbox package (a confined, audited run of an
+        approved program, off unless a verified boundary exists), and it is reachable only through sandbox_service, which authorizes it."""
         root = Path(__file__).resolve().parents[2] / "backend" / "app"
-        found = [str(p.relative_to(root)) for p in root.rglob("*.py") if re.search(r"\bsubprocess\b|os\.system|os\.popen|\bgit (commit|push|pull|add)\b", p.read_text(encoding="utf-8"))]
+        pattern = r"\bsubprocess\b|os\.system|os\.popen|\bgit (commit|push|pull|add)\b"
+        found = [str(p.relative_to(root)) for p in root.rglob("*.py") if re.search(pattern, p.read_text(encoding="utf-8")) and "sandbox" not in p.relative_to(root).parts[:1]]
         self.assertEqual(found, [])
+        importers = sorted(str(p.relative_to(root)) for p in root.rglob("*.py") if re.search(r"from app import sandbox|from app\.sandbox|import app\.sandbox", p.read_text(encoding="utf-8")) and "sandbox" not in p.relative_to(root).parts[:1])
+        self.assertEqual(importers, ["services/harness_service.py", "services/sandbox_service.py"])      # harness only asks whether a boundary exists; only the service runs anything
+        self.assertEqual([p for p in (root / "sandbox").rglob("*.py") if re.search(r"\bgit (commit|push|pull|add)\b|\bdeploy\b", p.read_text(encoding="utf-8").replace("deployed", ""))], [])
 
 
 def con_approvals(tid):
@@ -952,8 +957,9 @@ class Review(unittest.TestCase):
                 self.assertEqual(what, "created")                                                  # a separate ticket, not part of the assistant's
                 self.assertNotEqual(evil["id"], tid)
                 self.assertEqual([m["from"] for m in ticket_service.get_ticket_for(con, a, tid)["messages"]], ["you"])
-                _, what = ticket_service.ingest_email(con, email(f"Re: Mine [{t['id']}]", "It is me, the real customer.", sender="owner@example.com", message_id="<e2@x>"))
-                self.assertEqual(what, "replied")                                                  # the customer's own address does join it
+                held, what = ticket_service.ingest_email(con, email(f"Re: Mine [{t['id']}]", "It is me, the real customer.", sender="owner@example.com", message_id="<e2@x>"))
+                self.assertEqual((what, held["needs_review"]), ("created", True))                  # naming a number is never enough, even from the customer's own address: a person decides
+                self.assertEqual(len(ticket_service.get_ticket_for(con, a, tid)["messages"]), 1)   # and the assistant's ticket was not touched
 
     def test_an_assistant_cannot_claim_an_email_ticket_it_does_not_know_the_sender_of(self):
         with fresh_database(sample=False):

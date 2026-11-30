@@ -16,6 +16,25 @@ CHANNEL_COLUMNS = """
   archived_at TEXT                       -- an archived group chat can still be read but not written in
 """
 
+ACK_COLUMNS = """
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  ticket_id INTEGER NOT NULL UNIQUE REFERENCES tickets(id),   -- one acknowledgment per ticket, ever
+  product_id TEXT NOT NULL REFERENCES products(id),
+  to_address TEXT NOT NULL,
+  subject TEXT NOT NULL,
+  body TEXT NOT NULL,
+  state TEXT NOT NULL DEFAULT 'prepared' CHECK(state IN ('prepared','queued','attempted','sent','failed','uncertain','delivered')),   -- sent: the provider accepted it. uncertain: it may or may not have gone out
+  mode TEXT NOT NULL DEFAULT 'simulated' CHECK(mode IN ('simulated','live')),
+  attempts INTEGER NOT NULL DEFAULT 0,
+  error_stage TEXT NOT NULL DEFAULT '',
+  error_code TEXT NOT NULL DEFAULT '',
+  error_detail TEXT NOT NULL DEFAULT '',
+  provider_id TEXT NOT NULL DEFAULT '',
+  claimed_at TEXT,                                          -- when a live send began. Only one send of an acknowledgment can begin.
+  created_at TEXT NOT NULL,
+  sent_at TEXT
+"""
+
 _ROLES = ", ".join(f"'{r}'" for r in policy.ROLE_LABEL)
 USER_COLUMNS = f"""
   login TEXT PRIMARY KEY,                -- what is typed to sign in, in lower case
@@ -622,11 +641,23 @@ CREATE TABLE IF NOT EXISTS delegations(
   created_at TEXT NOT NULL
 );
 
-CREATE TABLE IF NOT EXISTS routing_state(
-  conversation_id TEXT PRIMARY KEY,
+CREATE TABLE IF NOT EXISTS push_subscriptions(
+  id TEXT PRIMARY KEY,
+  person_id TEXT NOT NULL REFERENCES people(id),
+  endpoint TEXT NOT NULL UNIQUE,                            -- where a browser's push service takes a message for this device
+  p256dh TEXT NOT NULL,
+  auth TEXT NOT NULL,
+  user_agent TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS routing_context(
+  conversation_id TEXT NOT NULL,
+  speaker TEXT NOT NULL,                                    -- each person keeps their own: one person changing who they talk to does not change it for another
   addressee TEXT,
   turn INTEGER NOT NULL DEFAULT 0,
-  updated_at TEXT NOT NULL
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY(conversation_id, speaker)
 );
 
 CREATE TABLE IF NOT EXISTS conversation_permissions(
@@ -774,24 +805,7 @@ CREATE TABLE IF NOT EXISTS ack_templates(
   PRIMARY KEY(product_id, category)
 );
 
-CREATE TABLE IF NOT EXISTS acknowledgments(
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  ticket_id INTEGER NOT NULL UNIQUE REFERENCES tickets(id),   -- one acknowledgment per ticket, ever
-  product_id TEXT NOT NULL REFERENCES products(id),
-  to_address TEXT NOT NULL,
-  subject TEXT NOT NULL,
-  body TEXT NOT NULL,
-  state TEXT NOT NULL DEFAULT 'prepared' CHECK(state IN ('prepared','queued','sent','failed','delivered')),
-  mode TEXT NOT NULL DEFAULT 'simulated' CHECK(mode IN ('simulated','live')),
-  attempts INTEGER NOT NULL DEFAULT 0,
-  error_stage TEXT NOT NULL DEFAULT '',
-  error_code TEXT NOT NULL DEFAULT '',
-  error_detail TEXT NOT NULL DEFAULT '',
-  provider_id TEXT NOT NULL DEFAULT '',
-  claimed_at TEXT,                                          -- when a live send began. Only one send of an acknowledgment can begin.
-  created_at TEXT NOT NULL,
-  sent_at TEXT
-);
+CREATE TABLE IF NOT EXISTS acknowledgments({ACK_COLUMNS});
 
 CREATE TABLE IF NOT EXISTS notifications(
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -831,6 +845,136 @@ BEGIN SELECT RAISE(ABORT, 'Job events can only be added to.'); END;
 CREATE TRIGGER IF NOT EXISTS harness_versions_no_update BEFORE UPDATE ON harness_versions
 BEGIN SELECT RAISE(ABORT, 'A harness version never changes. Save a new version instead.'); END;
 
+-- ===== version 5 =====================================================================================================
+CREATE TABLE IF NOT EXISTS pricing(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  provider TEXT NOT NULL,
+  model TEXT NOT NULL,
+  unit TEXT NOT NULL DEFAULT 'per_million_tokens',
+  currency TEXT NOT NULL,
+  input_micro INTEGER NOT NULL,                             -- price of one million input tokens, in millionths of the currency unit
+  output_micro INTEGER NOT NULL,
+  cached_input_micro INTEGER NOT NULL DEFAULT 0,
+  tool_micro INTEGER NOT NULL DEFAULT 0,                    -- a flat charge per tool call, where the provider bills one
+  effective_from TEXT NOT NULL,
+  source TEXT NOT NULL,                                     -- where the price was read: a URL, a document, a person
+  verified_at TEXT,                                         -- when a person last checked it against that source
+  approved_by TEXT,                                         -- a price counts only once a person approved it
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS pricing_by_model ON pricing(provider, model, effective_from);
+
+CREATE TABLE IF NOT EXISTS budgets(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  scope TEXT NOT NULL CHECK(scope IN ('employee','task','product','organization')),
+  scope_id TEXT NOT NULL DEFAULT '',
+  currency TEXT NOT NULL,
+  limit_micro INTEGER NOT NULL CHECK(limit_micro >= 0),
+  period TEXT NOT NULL DEFAULT 'total' CHECK(period IN ('total','day','month')),
+  active INTEGER NOT NULL DEFAULT 1,
+  created_by TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS budget_reservations(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  job_id INTEGER REFERENCES jobs(id),
+  employee_id TEXT REFERENCES people(id),
+  product_id TEXT,
+  task_id INTEGER,
+  provider TEXT NOT NULL,
+  model TEXT NOT NULL,
+  currency TEXT NOT NULL,
+  state TEXT NOT NULL DEFAULT 'reserved' CHECK(state IN ('reserved','settled','released')),
+  cost_kind TEXT NOT NULL DEFAULT 'reserved' CHECK(cost_kind IN ('estimated','reserved','reported','invoiced')),
+  reserved_micro INTEGER NOT NULL,
+  settled_micro INTEGER,
+  budget_ids TEXT NOT NULL DEFAULT '[]',
+  pricing_id INTEGER REFERENCES pricing(id),
+  created_at TEXT NOT NULL,
+  settled_at TEXT,
+  note TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS reservations_by_state ON budget_reservations(state);
+
+CREATE TABLE IF NOT EXISTS attachments(
+  id TEXT PRIMARY KEY,                                      -- random, the only name the file has on disk
+  ticket_id INTEGER NOT NULL REFERENCES tickets(id),
+  product_id TEXT REFERENCES products(id),
+  original_name TEXT NOT NULL,                              -- what the sender called it. Shown as text, never used as a path.
+  safe_name TEXT NOT NULL,
+  declared_type TEXT NOT NULL DEFAULT '',
+  detected_type TEXT NOT NULL DEFAULT '',
+  size_bytes INTEGER NOT NULL,
+  sha256 TEXT NOT NULL,
+  state TEXT NOT NULL DEFAULT 'quarantined' CHECK(state IN ('quarantined','clean','rejected','deleted')),
+  reason TEXT NOT NULL DEFAULT '',
+  scanner TEXT NOT NULL DEFAULT '',
+  created_by TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  scanned_at TEXT,
+  expires_at TEXT,
+  deleted_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS repo_sources(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  product_id TEXT NOT NULL REFERENCES products(id),
+  owner_repo TEXT NOT NULL,                                 -- owner/name on GitHub
+  branch TEXT NOT NULL DEFAULT 'main',
+  enabled INTEGER NOT NULL DEFAULT 1,
+  last_attempt_at TEXT,
+  last_success_at TEXT,
+  last_revision TEXT NOT NULL DEFAULT '',
+  last_error TEXT NOT NULL DEFAULT '',
+  rate_limit_until TEXT,
+  UNIQUE(product_id, owner_repo)
+);
+
+CREATE TABLE IF NOT EXISTS repo_imports(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  product_id TEXT NOT NULL REFERENCES products(id),
+  source_id INTEGER REFERENCES repo_sources(id),
+  kind TEXT NOT NULL,                                       -- releases | changelog | audit | roadmap | testing
+  document TEXT NOT NULL,
+  revision TEXT NOT NULL,                                   -- the exact commit the text was read at
+  fetched_at TEXT NOT NULL,
+  state TEXT NOT NULL DEFAULT 'pending_review' CHECK(state IN ('pending_review','accepted','rejected','invalid')),
+  parsed TEXT NOT NULL DEFAULT '{{}}',
+  changes TEXT NOT NULL DEFAULT '[]',
+  problem TEXT NOT NULL DEFAULT '',
+  reviewed_by TEXT,
+  reviewed_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS sandbox_runs(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  employee_id TEXT,
+  job_id INTEGER,
+  provider TEXT NOT NULL,
+  command TEXT NOT NULL,
+  state TEXT NOT NULL DEFAULT 'running',
+  exit_code INTEGER,
+  limits TEXT NOT NULL DEFAULT '{{}}',
+  violations TEXT NOT NULL DEFAULT '[]',
+  output_bytes INTEGER NOT NULL DEFAULT 0,
+  started_at TEXT NOT NULL,
+  finished_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS media_grants(
+  id TEXT PRIMARY KEY,
+  call_id INTEGER NOT NULL REFERENCES calls(id),
+  person_id TEXT NOT NULL REFERENCES people(id),
+  generation INTEGER NOT NULL,
+  can_publish INTEGER NOT NULL,
+  issued_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL,
+  revoked_at TEXT
+);
+CREATE INDEX IF NOT EXISTS media_grants_by_call ON media_grants(call_id, person_id);
+
+
 CREATE TRIGGER IF NOT EXISTS activity_log_no_update BEFORE UPDATE ON activity_log
 BEGIN SELECT RAISE(ABORT, 'The activity log can only be added to.'); END;
 CREATE TRIGGER IF NOT EXISTS activity_log_no_delete BEFORE DELETE ON activity_log
@@ -857,3 +1001,10 @@ V4_COLUMNS = {
                ("superseded_by", "INTEGER"), ("provenance", "TEXT NOT NULL DEFAULT '{}'"), ("reviewed_by", "TEXT"), ("reviewed_at", "TEXT"), ("retain_until", "TEXT")],
     "approvals": [("binding", "TEXT NOT NULL DEFAULT ''"), ("expires_at", "TEXT")],
 }
+V4_COLUMNS["call_participants"] = [("moderated", "INTEGER NOT NULL DEFAULT 0")]            # muted by a moderator: the person cannot unmute themselves
+V4_COLUMNS["approvals"] += [("permission_version", "INTEGER"), ("revoked_at", "TEXT"), ("revoked_by", "TEXT")]      # the requester's permissions when asked; and a person withdrawing it before it is used
+V4_COLUMNS["ticket_messages"] = [("drafted_by", "TEXT NOT NULL DEFAULT ''")]                  # who wrote an outgoing draft: a person, or an AI employee that was allowed to
+V4_COLUMNS["tickets"] += [("review_reason", "TEXT NOT NULL DEFAULT ''")]                  # why a message that claimed to continue a ticket was held for a person instead
+V4_COLUMNS["resources"] = [("work_kinds", """TEXT NOT NULL DEFAULT '["inference"]'""")]      # the kinds of job this device may claim: nothing else, whatever is queued
+V4_COLUMNS["device_credentials"] = [("suspended_at", "TEXT")]                               # set by the emergency stop: the device may report in but takes and reports no work
+V4_COLUMNS["users"] = [("suspended_at", "TEXT")]                                             # a suspended account cannot sign in and its sessions stop working at once

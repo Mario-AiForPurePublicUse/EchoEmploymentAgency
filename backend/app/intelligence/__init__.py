@@ -14,6 +14,7 @@ wait, a call invitation is recorded and goes unanswered, and nothing replies. A 
 import sqlite3
 from typing import Protocol
 
+from app.core import config
 from app.services import chat_service, org_service, thinking_service
 
 
@@ -58,11 +59,27 @@ class NotConnected:
         thinking_service.add(con, meeting["channel_id"], event["agent"], "call", f"In a meeting, it {verb}. No model is connected, so it cannot answer.")
 
 
+class Closed(NotConnected):
+    def __init__(self, why: str):
+        self.why = why
+
+    def status(self) -> dict:
+        return {"connected": False, "note": f"{self.why} Messages are saved and wait."}
+
+
 _backend: ProjectManagerBackend = NotConnected()
+_off = Closed("Employee activation is switched off, so no model is reached.")
+_stopped = Closed("The emergency stop is on, so no model is reached.")
 
 
 def get_backend() -> ProjectManagerBackend:
-    return _backend
+    """Whatever is connected, but only while activation is on and the emergency stop is not. Otherwise a connected backend is never called, however it got there."""
+    if not config.activation_enabled():
+        return _off
+    from app.core import meta
+    from app.db.session import connect
+    with connect() as con:
+        return _stopped if meta.emergency_stopped(con) else _backend
 
 
 def set_backend(backend: ProjectManagerBackend) -> None:

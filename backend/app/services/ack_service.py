@@ -32,9 +32,17 @@ def mode(product: dict) -> str:
     return product["settings"].get("ack_mode", "off") if product["settings"].get("ack_mode") in MODES else "off"
 
 
+PROMISE = re.compile(r"\b(will be (built|added|released|implemented|fixed|resolved|shipped|ready)|we(?:'ll| will) (add|build|release|implement|fix|ship|resolve|look into|get back)|coming soon|in the next (release|version|update)|"
+                     r"on our roadmap|scheduled for|guarantee[ds]?|promise[ds]?|by (?:the end of|next|monday|tuesday|wednesday|thursday|friday)|within \d+ (?:hours?|days?|weeks?)|eta\b)", re.I)
+
+STATE_LABEL = {"prepared": "Prepared, not sent", "queued": "Queued", "attempted": "A send was started", "sent": "Accepted by the mail provider (not necessarily delivered)",
+               "failed": "Failed; it can be tried again", "uncertain": "Outcome unknown: it may or may not have gone out, and it is not tried again by itself", "delivered": "Delivered"}
+
+
 def _view(row: sqlite3.Row) -> dict:
     d = dict(row)
     d["key"] = ticket_key(d["ticket_id"])
+    d["state_label"] = STATE_LABEL[d["state"]]
     return d
 
 
@@ -59,8 +67,8 @@ def set_template(con: sqlite3.Connection, actor: str, pid: str, category: str, s
         raise Invalid(f"Category must be one of: {', '.join(policy.TICKET_CATEGORIES)}.")
     if not subject.strip() or not body.strip() or len(body) > 4000:
         raise Invalid("A template needs a subject and a body of up to 4,000 characters.")
-    if re.search(r"\b(will be (built|added|released|implemented)|we will (add|build|release|implement)|guarantee|promise)\b", body, re.I):
-        raise Invalid("An acknowledgment must not promise that a feature will be built or released. Say it was received and will be reviewed.")
+    if PROMISE.search(f"{subject}\n{body}"):
+        raise Invalid("An acknowledgment must not promise a feature, a fix, a release or a date. Say it was received and will be reviewed.")
     con.execute("""INSERT INTO ack_templates(product_id,category,subject,body,enabled) VALUES(?,?,?,?,?)
                    ON CONFLICT(product_id,category) DO UPDATE SET subject=excluded.subject, body=excluded.body, enabled=excluded.enabled""", (pid, category, subject.strip()[:200], body.strip(), 1 if enabled else 0))
     activity_service.record(con, actor, "ack_template", "product", pid, f"{org_service.get_person(con, actor)['name']} saved the {policy.TICKET_CATEGORIES[category]} acknowledgment template.")
@@ -107,6 +115,8 @@ def enable_live(con: sqlite3.Connection, actor: str, pid: str, approval_id: int)
 
 def _skip_reason(con: sqlite3.Connection, ticket: sqlite3.Row, message: dict) -> str:
     to = (ticket["requester"] or "").strip().lower()
+    if ticket["review_reason"]:
+        return "the message was held for review, so nobody is told anything about it"
     if "@" not in to:
         return "the requester has no email address"
     if message.get("authenticated") is False:
@@ -149,10 +159,10 @@ def deliver(con: sqlite3.Connection, aid: int, connector=None) -> dict:
     a = con.execute("SELECT * FROM acknowledgments WHERE id=?", (aid,)).fetchone()
     if a is None:
         raise NotFound("There is no acknowledgment with that number.")
-    if not con.execute("UPDATE acknowledgments SET state='queued', claimed_at=?, attempts=attempts+1 WHERE id=? AND state IN ('prepared','failed')", (now(), aid)).rowcount:
-        return _view(a)                                                                # already queued, sent or delivered: nothing happens a second time
+    if not con.execute("UPDATE acknowledgments SET state='attempted', claimed_at=?, attempts=attempts+1 WHERE id=? AND state IN ('prepared','queued','failed')", (now(), aid)).rowcount:
+        return _view(a)                                                                # already attempted, sent or uncertain: nothing happens a second time
     if a["mode"] == "live" and not con.execute("SELECT auto_ack FROM products WHERE id=?", (a["product_id"],)).fetchone()["auto_ack"]:
-        con.execute("UPDATE acknowledgments SET state=?, attempts=attempts-1 WHERE id=?", (a["state"], aid))       # live was turned off: it stays prepared and nothing is sent
+        con.execute("UPDATE acknowledgments SET state=?, attempts=attempts-1 WHERE id=?", (a["state"], aid))       # live was turned off: it stays as it was and nothing is sent
         return _view(con.execute("SELECT * FROM acknowledgments WHERE id=?", (aid,)).fetchone())
     if a["mode"] == "simulated":
         con.execute("UPDATE acknowledgments SET state='sent', sent_at=?, provider_id='simulated' WHERE id=?", (now(), aid))
@@ -162,7 +172,10 @@ def deliver(con: sqlite3.Connection, aid: int, connector=None) -> dict:
     try:
         sent = (connector or mail.get_connector()).send({"to": a["to_address"], "subject": a["subject"], "body": a["body"]})
     except mail.MailError as err:
-        con.execute("UPDATE acknowledgments SET state='failed', error_stage=?, error_code=?, error_detail=? WHERE id=?", (err.stage, f"HTTP {err.status}" if err.status else err.stage, str(err)[:1000], aid))
+        from app.services import ticket_service
+        maybe_sent = not ticket_service.retryable(str(err)) and (err.stage == "network" or err.status in (500, 502, 504) or (err.status is None and err.stage == "send"))
+        con.execute("UPDATE acknowledgments SET state=?, error_stage=?, error_code=?, error_detail=? WHERE id=?",
+                    ("uncertain" if maybe_sent else "failed", err.stage, f"HTTP {err.status}" if err.status else err.stage, str(err)[:1000], aid))       # uncertain: it may have gone out, so it is never retried by itself
         activity_service.record(con, "system", "ack_failed", "ticket", a["ticket_id"], f"The acknowledgment for {ticket_key(a['ticket_id'])} failed: {err}")
         return _view(con.execute("SELECT * FROM acknowledgments WHERE id=?", (aid,)).fetchone())
     con.execute("UPDATE acknowledgments SET state='sent', sent_at=?, provider_id=?, error_stage='', error_code='', error_detail='' WHERE id=?", (now(), sent.get("provider_id", ""), aid))
@@ -173,8 +186,8 @@ def deliver(con: sqlite3.Connection, aid: int, connector=None) -> dict:
 def recover_stuck(con: sqlite3.Connection) -> int:
     """A live send that began and never finished may or may not have gone out: it is marked failed, not retried by itself."""
     n = 0
-    for r in con.execute("SELECT id FROM acknowledgments WHERE state='queued' AND mode='live' AND claimed_at<?", (now(-5),)).fetchall():
-        con.execute("UPDATE acknowledgments SET state='failed', error_stage='interrupted', error_code='interrupted', error_detail=? WHERE id=?",
+    for r in con.execute("SELECT id FROM acknowledgments WHERE state='attempted' AND mode='live' AND claimed_at<?", (now(-5),)).fetchall():
+        con.execute("UPDATE acknowledgments SET state='uncertain', error_stage='interrupted', error_code='interrupted', error_detail=? WHERE id=?",
                     ("The send was interrupted before it finished. It may or may not have gone out: check the mailbox before sending again.", r["id"]))
         n += 1
     return n
@@ -185,7 +198,7 @@ def send_prepared(con: sqlite3.Connection, connector=None) -> int:
     from app.services import ticket_service
     sent = 0
     for r in con.execute("""SELECT a.id, a.state, a.error_detail FROM acknowledgments a JOIN products p ON p.id=a.product_id
-                            WHERE a.mode='live' AND p.auto_ack=1 AND a.state IN ('prepared','failed') ORDER BY a.id""").fetchall():
+                            WHERE a.mode='live' AND p.auto_ack=1 AND a.state IN ('prepared','queued','failed') ORDER BY a.id""").fetchall():
         if r["state"] == "failed" and not ticket_service.retryable(r["error_detail"]):
             continue
         sent += deliver(con, r["id"], connector)["state"] == "sent"

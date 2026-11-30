@@ -4,14 +4,15 @@ import { $, $$, esc, newKey, store, toast } from "./util.js";
 import { mountThread } from "./thread.js";
 import { canListen, canSpeak, listen, speak, stopSpeaking } from "./voice.js";
 import { openNotes } from "./meeting.js";
+import { connectAudio } from "./rtc.js";
 
 /*
  * The call screen, and the voice meeting inside it. It is laid out like Teams: a tile for everyone, a control bar, and a side panel.
  *
  * What is real: the meeting (its record, consent, notes and history), who is in the call, your own microphone, camera and screen shown here,
  * speech recognition in your browser, a live transcript that is kept only while everyone agrees, the coordinator that decides who may speak,
- * and an agent's voice played from a profile. Audio is never recorded.
- * PLACEHOLDER: no model is connected, so an agent cannot join, understand or answer. Sound, video and screens are not sent to other people.
+ * an agent's voice played from a profile, and your microphone sent straight to the other people in the call (rtc.js, encrypted, not through Echo). Audio is never recorded.
+ * PLACEHOLDER: no model is connected, so an agent cannot join, understand or answer. Camera and screen are not sent to other people yet.
  */
 const ic = p => `<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${p}</svg>`;
 const ICON = {
@@ -55,7 +56,6 @@ export async function openCall(cid, room, onClosed = () => {}) {
   const voice = { rec: null, speaking: false, speakerOn: store.get("speaker", "1") !== "0", loud: 0, sentStart: false, interim: "", eventCursor: 0, lines: [], transcriptCursor: 0 };
   let meet = null, dead = false, poller = null, eventsTimer = null, clock = null, meter = 0, signature = "", thread = null;
   const mid = call.meeting_id;
-
   document.body.insertAdjacentHTML("beforeend", `<div class="call" id="call" role="dialog" aria-modal="true" aria-label="Call" tabindex="-1">
     <header class="ctop"><div class="ctitle"><b id="cName"></b><span class="ctime" id="cTime" aria-label="Time in the call">0:00</span><span class="pill ps-active">In call</span>
         <span class="pill" id="cMic"></span><button class="chip" id="cTr" type="button"></button></div>
@@ -76,6 +76,11 @@ export async function openCall(cid, room, onClosed = () => {}) {
   $("#cName", el).textContent = room.kind === "group" ? room.name : room.members.filter(m => m !== S.me).map(fullName).join(", ") || "Call";
   requestAnimationFrame(() => el.classList.add("in"));
   el.focus();
+  const link = { state: "connecting", detail: "" };
+  const rtc = connectAudio({ callId: call.id, me: S.me,
+    onLevel: (id, level) => $(`.tile2[data-person="${CSS.escape(id)}"]`, el)?.style.setProperty("--lvl", level.toFixed(2)),
+    onState: s => { Object.assign(link, s); if (!dead) drawHeader(); } });
+
 
   const me = () => meet?.people.find(p => p.id === S.me);
   const host = () => call.started_by === S.me || can("meetings");
@@ -127,7 +132,10 @@ export async function openCall(cid, room, onClosed = () => {}) {
     chip.title = mine?.consent ? "You agreed to a written transcript. Click to stop." : "Agree to a written transcript. It is kept only while everyone agrees. Audio is never recorded.";
     const notes = [];
     if (!call.brain.connected) notes.push("Agents can't join or answer yet: no model is connected, so invited agents stay disconnected.");
-    notes.push("Audio is never recorded. Your microphone, camera and screen stay on this device.");
+    notes.push("Audio is never recorded. Your microphone is sent directly to the other people in this call, encrypted, and not through Echo. Your camera and screen stay on this device.");
+    if (link.state === "reconnecting") notes.push(`Reconnecting call audio: ${link.detail}.`);
+    else if (link.state === "closed") notes.push(`Call audio is off: ${link.detail}.`);
+    else if (link.state === "blocked" || link.state === "error") notes.push(link.detail);
     $("#cNote", el).textContent = notes.join(" ");
   }
   function drawPeople() {
@@ -246,7 +254,7 @@ export async function openCall(cid, room, onClosed = () => {}) {
   }
   async function toggleMic() {
     if (media.mic) {
-      cancelAnimationFrame(meter); media.mic.ctx.close(); stop(media.mic.stream); media.mic = null; voice.rec?.stop(); voice.rec = null;
+      cancelAnimationFrame(meter); rtc.setMic(null); media.mic.ctx.close(); stop(media.mic.stream); media.mic = null; voice.rec?.stop(); voice.rec = null;
       api(`/meetings/${mid}/muted`, { method: "PUT", body: { muted: true } }).catch(() => {}); loadMeeting(); refresh(true); return;
     }
     try {
@@ -254,6 +262,7 @@ export async function openCall(cid, room, onClosed = () => {}) {
       const ctx = new AudioContext(), analyser = ctx.createAnalyser();
       ctx.createMediaStreamSource(stream).connect(analyser);
       media.mic = { stream, ctx };
+      rtc.setMic(stream);
       api(`/meetings/${mid}/muted`, { method: "PUT", body: { muted: false } }).catch(() => {}); loadMeeting();
       refresh(true);
       startMeter(analyser);
@@ -282,7 +291,7 @@ export async function openCall(cid, room, onClosed = () => {}) {
     if (dead) return;
     dead = true; active = null;
     clearTimeout(poller); clearTimeout(eventsTimer); clearInterval(clock); cancelAnimationFrame(meter);
-    stopSpeaking(); voice.rec?.stop();
+    stopSpeaking(); voice.rec?.stop(); rtc.close();
     media.mic?.ctx.close();
     [media.mic?.stream, media.cam, media.screen].forEach(stop);
     thread?.destroy();

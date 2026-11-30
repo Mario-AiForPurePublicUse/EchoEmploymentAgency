@@ -1,6 +1,6 @@
 # Architecture
 
-Echo Employment Agency is one FastAPI process that serves a plain-JavaScript front end and two APIs on one SQLite file, plus a background worker thread. Version 4.0.0. The additions of this version are specified in [specs/](specs/): employees and the harness, routing and calls, execution and scheduling, models and devices, products and support, security and data.
+Echo Employment Agency is one FastAPI process that serves a plain-JavaScript front end and two APIs on one SQLite file, plus a background worker thread. Version 4.1.0. The additions of this version are specified in [specs/](specs/): employees and the harness, routing and calls, execution and scheduling, models and devices, products and support, security and data.
 
 ```
 Browser (frontend/) ──HTTP, cookie────────►  api/routes   ──►  services  ──►  db (SQLite)
@@ -84,3 +84,17 @@ Tailscale decides who can reach the server. The browser API needs a sign-in and 
 Tailscale binding, sign-in and a first start from a fresh copy were exercised on a Mac. The tests run on Windows and macOS in GitHub Actions ([.github/workflows/tests.yml](../.github/workflows/tests.yml)). `Echo.bat` has not been run on a Windows PC. See [audits/2026-11-28-cross-platform-and-app-store-readiness.md](audits/2026-11-28-cross-platform-and-app-store-readiness.md).
 
 Plain `http://100.x.x.x` is not a secure context: `crypto.randomUUID` is missing (request keys use `getRandomValues`) and the microphone, camera and screen sharing are refused by the browser.
+
+## Added in 4.1.0
+
+```
+Browser ──WebSocket /api/calls/{id}/signal (origin + session checked every second)──► api/routes/signalling  (relays offers, answers, candidates; audio goes browser to browser)
+Reference worker / device ──HTTP, device bearer token──► api/routes/device_bridge ──► services/job_service (leases, fencing) ──► db
+services/employee_service.work_blocker ◄── every place an employee acts (jobs, delegation, tools, models, voice, backend, recovery)
+services/sandbox_service ──► app/sandbox (Seatbelt on macOS; off elsewhere)      services/budget_service ──► inference_service (hold before any paid call)
+services/repo_service ──► connectors/github (GET only, on Refresh) + importers/docs (text only)      services/attachment_service (quarantine, random names, scanner hook)
+scripts/echo.py --supervise (bounded restarts) ◄── launchd / Task Scheduler templates
+```
+
+New dependencies: `websockets` (so uvicorn can serve the signalling socket). New packages: `app/sandbox` (the only code that runs a program), `app/workers` (the reference worker), `app/importers`. Details: [specs/](specs/). What each claim rests on, and what was only simulated: [the 4.1.0 audit](audits/2026-11-29-operational-readiness-audit.md).
+
