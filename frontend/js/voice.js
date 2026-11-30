@@ -14,7 +14,7 @@ export const voices = () => (canSpeak() ? speechSynthesis.getVoices() : []);
 const PITCH = { neutral: 1, warm: 0.95, formal: 0.9, energetic: 1.15 };
 
 /* Say something in a voice profile ({voice, language, speed, tone}). Returns the utterance so the caller can follow it. */
-export function speak(text, profile, { onStart, onEnd, onError } = {}) {
+export function speak(text, profile, { onStart, onEnd, onError, onBoundary } = {}) {
   if (!canSpeak()) { onError?.(new Error("This browser cannot speak aloud.")); return null; }
   const u = new SpeechSynthesisUtterance(text);
   const list = voices();
@@ -25,6 +25,7 @@ export function speak(text, profile, { onStart, onEnd, onError } = {}) {
   u.rate = Math.min(2, Math.max(0.5, Number(profile.speed) || 1));
   u.pitch = PITCH[profile.tone] || 1;
   u.onstart = () => onStart?.();
+  u.onboundary = e => { if (e.name === "word") onBoundary?.(); };          // not every voice reports words; a face then keeps a steady talking rhythm
   u.onend = () => onEnd?.();
   u.onerror = e => { if (e.error !== "canceled" && e.error !== "interrupted") onError?.(new Error(`Speech failed: ${e.error}`)); else onEnd?.(); };
   speechSynthesis.speak(u);

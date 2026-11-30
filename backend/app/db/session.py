@@ -151,7 +151,8 @@ def _init_db() -> None:
             from app.db.seed import seed
             seed(con, sample=config.sample_content())
             con.execute(f"PRAGMA user_version = {config.SCHEMA_VERSION}")
-        from app.services import assistant_service, employee_service, product_service
+        from app.services import assistant_service, employee_service, face_service, product_service
         assistant_service.ensure_ainanban(con)           # AiNanban's profile and record, whether the database is new or upgraded
         employee_service.ensure_rows(con)                # every agent has an employee record; an agent from an older database is Approved, not Active
+        face_service.ensure_all(con)                     # every employee has a face; one from before this feature gets a proposed face and keeps its picture until approved
         product_service.ensure_ainanban(con)             # the first product workspace

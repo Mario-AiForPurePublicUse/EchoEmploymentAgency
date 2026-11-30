@@ -2,6 +2,22 @@
 
 Dated records of what was decided and why. Newest first.
 
+## 2026-11-30 · v4.2.0: a permanent face for every AI employee, drawn by the viewer's browser
+
+**Decision.** Give each AI employee one automatically generated, permanent face and draw it in the viewer's browser with the open-source Open Bot Avatar renderer (MIT, bundled unmodified, pinned by file hash). Store the full definition and portrait once, never regenerate it, and make any new face a person's approved decision. Do not build an avatar service, a GPU path, a model for facial animation or a new scheduler.
+
+**Why these shapes.**
+- *Client-side rendering.* A face costs the viewer's own processor (measured: 0.1 to 0.9 ms per frame). Doing it on the server would make every face a job for the scheduler and a stream to deliver, to draw a few shapes.
+- *Python generator, no Node at runtime.* Generation, checking and the portrait are portable Python that tests identically on a Mac and Windows; the renderer is plain static files. Node is for tests only, so Echo gains no permanent process or install.
+- *Store the face, not the seed.* A later generator or renderer then cannot change a face that exists. The seed and nonce are kept so a damaged record can be proved equal and rebuilt, and a rebuild is accepted only if it reproduces the stored fingerprint.
+- *Proposed, then approved, for employees that already exist.* Claude Krish already has an identity people know; his picture stays until the owner approves the face.
+- *A replacement is an approval bound to the employee and the face's revision.* It reuses Echo's approval machinery (one use, the requester, expiry, revocation) instead of a second mechanism.
+- *Conversation wins the face; everything else is one small mark.* The renderer's own `thinking` and `blocked` replace the body with a symbol, so Echo does not use them. Poses are written against the renderer's experimental custom-state API in one file, with tests.
+- *The old face stays under the new until the new has painted.* Found by looking at it: a canvas exists before it has drawn anything, and glass and fluffy take seconds.
+- *No faces from other places.* Portraits are drawn by Echo from the stored definition; nothing a client uploads becomes a face.
+
+Cost of this: three tables, a package, a 400 KB bundled renderer (about 112 KB gzipped for the flat path), a module with its own versions, and a generator whose output must never change without a new revision (a golden test guards it). The alternative of drawing a picture per employee by hand does not scale and was ruled out by the brief.
+
 ## 2026-11-29 · v4.1.0: prove the safety around activation, still activate nobody
 
 **Decision.** Build and test the controls that must exist before an AI employee can safely do anything: activation enforced at every entry point and an emergency stop with exact semantics; a reference worker as a real process; a sandbox that is a boundary or is off; atomic spending holds with approved prices; real audio between people with media credentials and floor control; the support-ticket reference fix; attachments; read-only product repository reading; upgrade and rollback proof; bounded restarts. Everything that needs a credential, hardware, a paid service or the owner's approval is built as far as it can be proved without them and left off.

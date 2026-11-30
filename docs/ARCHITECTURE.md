@@ -98,3 +98,18 @@ scripts/echo.py --supervise (bounded restarts) ◄── launchd / Task Schedule
 
 New dependencies: `websockets` (so uvicorn can serve the signalling socket). New packages: `app/sandbox` (the only code that runs a program), `app/workers` (the reference worker), `app/importers`. Details: [specs/](specs/). What each claim rests on, and what was only simulated: [the 4.1.0 audit](audits/2026-11-29-operational-readiness-audit.md).
 
+## Added in 4.2.0: the Face Engine
+
+```
+Browser page (call tile, profile, Visual Appearance, Companion)
+   └─ frontend/js/face.js ──► /face/engine (manager ─ governor ─ providers ─ states ─ speech)      served by Echo from face-engine/web (StaticFiles)
+                                  ├─ provider open-bot-avatar ──► face-engine/web/vendor/open-bot-avatar (MIT, unmodified, pinned by hash)
+                                  ├─ provider static-portrait     (SVG from DOM calls)          provider audio2face: prepared, unavailable
+                                  └─ nothing else: no network, storage, camera or microphone
+Browser ──HTTP──► api/routes/face ──► services/face_service ──► app/face (geometry, generator, portrait)
+                                          └─► db: visual_identities, visual_history (append-only), visual_prefs
+services/employee_service.create_draft, services/org_service.create_person, db/session.init_db ──► face_service.provision
+face_service.replace ──► services/approval_service (action replace_visual_identity, bound to employee and revision, one use)
+```
+
+Faces are drawn by each viewer's browser from the stored definition. They are not jobs: no lease, device, scheduler or registry entry is involved, and no video track exists. New tables only (the schema version stays 5). New package `backend/app/face`; new top-level module `face-engine/` (browser engine, bundled renderer, specifications, tests). No new dependency: the renderer is bundled as static files and Node is needed only to run the browser-code tests. Details: [face-engine/README.md](../face-engine/README.md).

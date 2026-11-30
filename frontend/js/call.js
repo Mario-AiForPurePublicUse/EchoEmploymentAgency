@@ -5,6 +5,7 @@ import { mountThread } from "./thread.js";
 import { canListen, canSpeak, listen, speak, stopSpeaking } from "./voice.js";
 import { openNotes } from "./meeting.js";
 import { connectAudio } from "./rtc.js";
+import { activityChannels, faceSlot, holdSlots, keepSlots, loadError, mountSlots, releaseSlots, speech as faceSpeech } from "./face.js";
 
 /*
  * The call screen, and the voice meeting inside it. It is laid out like Teams: a tile for everyone, a control bar, and a side panel.
@@ -53,12 +54,12 @@ export async function openCall(cid, room, onClosed = () => {}) {
 
   const media = { mic: null, cam: null, screen: null };
   const view = { panel: store.get("panel", "chat"), open: false };
-  const voice = { rec: null, speaking: false, speakerOn: store.get("speaker", "1") !== "0", loud: 0, sentStart: false, interim: "", eventCursor: 0, lines: [], transcriptCursor: 0 };
+  const voice = { rec: null, speaking: false, speakerOn: store.get("speaker", "1") !== "0", loud: 0, sentStart: false, interim: "", eventCursor: 0, lines: [], transcriptCursor: 0, facesOn: store.get("faces", "1") !== "0", agent: "" };
   let meet = null, dead = false, poller = null, eventsTimer = null, clock = null, meter = 0, signature = "", thread = null;
   const mid = call.meeting_id;
   document.body.insertAdjacentHTML("beforeend", `<div class="call" id="call" role="dialog" aria-modal="true" aria-label="Call" tabindex="-1">
     <header class="ctop"><div class="ctitle"><b id="cName"></b><span class="ctime" id="cTime" aria-label="Time in the call">0:00</span><span class="pill ps-active">In call</span>
-        <span class="pill" id="cMic"></span><button class="chip" id="cTr" type="button"></button></div>
+        <span class="pill" id="cMic"></span><button class="chip" id="cTr" type="button"></button><button class="chip" id="cFaces" type="button" hidden></button></div>
       <p class="cnote" id="cNote"></p></header>
     <div class="cmain"><div class="stage" id="stage"></div>
       <aside class="cside" id="cSide" aria-label="Call panel" hidden><div class="rtabs ctabs" role="tablist"><button class="rtab" role="tab" id="pChat" type="button">Chat</button><button class="rtab" role="tab" id="pWords" type="button">Transcript</button><button class="rtab" role="tab" id="pPeople" type="button">People</button><i class="rind" id="pInd" aria-hidden="true"></i></div>
@@ -97,21 +98,31 @@ export async function openCall(cid, room, onClosed = () => {}) {
     const mine = p.person === S.me, video = mine && media.cam, m = meet?.people.find(x => x.id === p.person), job = S.byId.get(p.person)?.job_title || "";
     const speaking = meet?.speaker === p.person, agent = p.kind === "agent";
     return `<div class="tile2 ${mine ? "self" : ""} ${speaking ? "speaking" : ""} st-${esc(p.state)} act-${esc(m?.activity || "")}" data-person="${esc(p.person)}">
-      ${video ? `<video class="tvid" id="selfVideo" autoplay muted playsinline></video>` : avatar(p.person, "xl", false)}
+      ${video ? `<video class="tvid" id="selfVideo" autoplay muted playsinline></video>` : faceSlot(p.person, 180) || avatar(p.person, "xl", false)}
       ${agent && p.state !== "left" ? `<button class="hand" type="button" data-attn="${esc(p.person)}" title="Ask ${esc(fullName(p.person))} for attention" aria-label="Ask ${esc(fullName(p.person))} for attention">${ICON.hand}</button>` : ""}
       <div class="tname"><i class="tmic ${mine ? (media.mic ? "on" : "") : m?.muted ? "" : p.state === "joined" ? "on" : ""}" aria-hidden="true"></i><b>${mine ? "You" : esc(fullName(p.person))}</b><span>${esc(job)}</span><span class="act">${esc(activityText(p))}</span></div></div>`;
   };
+  /* What an employee's face is doing: Echo's activity for them in this meeting, and whether they hold the speaking floor. */
+  const faceChannels = id => {
+    const m = meet?.people.find(x => x.id === id), cp = call.participants.find(x => x.person === id);
+    return activityChannels({ activity: m?.activity || "", callState: cp?.state, holdsFloor: meet?.speaker === id });
+  };
+  let faceNoted = false;
   function drawStage() {
     const people = call.participants, sharing = media.screen;
+    keepSlots($("#stage", el), () => drawTiles(people, sharing));
+    if ($$("[data-face-slot]", el).length) mountSlots($("#stage", el), faceChannels).then(() => holdSlots($("#stage", el), !voice.facesOn)).catch(err => { if (!faceNoted) { faceNoted = true; toast(loadError() || err.message); } });
+    $("#cCount", el).textContent = people.filter(p => p.state === "joined").length;
+    $$("[data-attn]", el).forEach(b => b.onclick = async () => {
+      try { const r = await api(`/meetings/${mid}/attention`, { method: "POST", body: { person: b.dataset.attn } }); toast(r.note || `${fullName(b.dataset.attn)} was asked for their attention.`); } catch (err) { toast(err.message); }
+    });
+  }
+  function drawTiles(people, sharing) {
     $("#stage", el).className = "stage" + (sharing ? " presenting" : "") + ` n${Math.min(people.length, 6)}`;
     $("#stage", el).innerHTML = `${sharing ? `<div class="tile2 present"><video class="tvid" id="screenVideo" autoplay muted playsinline></video><div class="tname"><b>You are presenting</b><span>Only on this screen</span></div></div>` : ""}
       <div class="tiles">${people.map(tile).join("")}</div>`;
     if (sharing) $("#screenVideo", el).srcObject = media.screen;
     if (media.cam) $("#selfVideo", el).srcObject = media.cam;
-    $("#cCount", el).textContent = people.filter(p => p.state === "joined").length;
-    $$("[data-attn]", el).forEach(b => b.onclick = async () => {
-      try { const r = await api(`/meetings/${mid}/attention`, { method: "POST", body: { person: b.dataset.attn } }); toast(r.note || `${fullName(b.dataset.attn)} was asked for their attention.`); } catch (err) { toast(err.message); }
-    });
   }
   function drawBar() {
     const set = (id, on, icon, label) => { const b = $(id, el); b.setAttribute("aria-pressed", String(on)); b.classList.toggle("on", on); $(".ci", b).innerHTML = icon; $(".cl", b).textContent = label; b.title = label; };
@@ -129,6 +140,11 @@ export async function openCall(cid, room, onClosed = () => {}) {
     const chip = $("#cTr", el);
     chip.textContent = !t ? "Transcript" : t.active ? "Transcript On" : t.waiting_for.length ? `Transcript Off · waiting for ${t.waiting_for.map(id => id === S.me ? "you" : fullName(id)).join(", ")}` : "Transcript Off";
     chip.classList.toggle("on", !!t?.active);
+    const faces = $("#cFaces", el), anyFace = call.participants.some(p => S.faces.has(p.person));
+    faces.hidden = !anyFace;
+    faces.textContent = voice.facesOn ? "Animated Faces On" : "Animated Faces Off";
+    faces.classList.toggle("on", voice.facesOn);
+    faces.title = voice.facesOn ? "Faces move while someone speaks. Click to show still portraits and stop drawing them." : "Faces are still portraits. Click to let them move.";
     chip.title = mine?.consent ? "You agreed to a written transcript. Click to stop." : "Agree to a written transcript. It is kept only while everyone agrees. Audio is never recorded.";
     const notes = [];
     if (!call.brain.connected) notes.push("Agents can't join or answer yet: no model is connected, so invited agents stay disconnected.");
@@ -203,7 +219,7 @@ export async function openCall(cid, room, onClosed = () => {}) {
   }
 
   // --- speech: what you say goes to the meeting, what an agent says is spoken here ---------------------------------
-  const interrupt = async () => { stopSpeaking(); voice.speaking = false; voice.rec?.resume(); try { await api(`/meetings/${mid}/speaking`, { method: "POST" }); } catch (_) { /* nobody was speaking */ } };
+  const interrupt = async () => { if (voice.speaking) faceSpeech.interrupt(mid, voice.agent); stopSpeaking(); voice.speaking = false; voice.rec?.resume(); try { await api(`/meetings/${mid}/speaking`, { method: "POST" }); } catch (_) { /* nobody was speaking */ } };
   function startRecognition() {
     if (!canListen()) { toast("This browser cannot do speech recognition, so agents only get what you type in Chat."); return; }
     voice.rec = listen(navigator.language || "en-US", {
@@ -227,11 +243,11 @@ export async function openCall(cid, room, onClosed = () => {}) {
       const r = await api(`/meetings/${mid}/events?after=${voice.eventCursor}`);
       voice.eventCursor = r.next_cursor;
       for (const ev of r.events) {
-        if (ev.type === "cancel") { stopSpeaking(); voice.speaking = false; voice.rec?.resume(); continue; }
+        if (ev.type === "cancel") { faceSpeech.interrupt(mid, voice.agent); stopSpeaking(); voice.speaking = false; voice.rec?.resume(); continue; }
         voice.lines.push({ person: ev.agent, text: ev.text, kept: undefined });
         if (view.open && view.panel === "words") drawWords();
-        const done = () => { voice.speaking = false; voice.rec?.resume(); api(`/meetings/${mid}/spoken`, { method: "POST", body: { agent: ev.agent, token: ev.token } }).catch(() => {}); };
-        if (voice.speakerOn && canSpeak()) { voice.rec?.pause(); voice.loud = 0; voice.speaking = true; speak(ev.text, ev.voice, { onEnd: done, onError: err => { toast(err.message); done(); } }); } else done();
+        const done = () => { voice.speaking = false; voice.rec?.resume(); faceSpeech.end(mid, ev.token, ev.agent); api(`/meetings/${mid}/spoken`, { method: "POST", body: { agent: ev.agent, token: ev.token } }).catch(() => {}); };
+        if (voice.speakerOn && canSpeak()) { voice.rec?.pause(); voice.loud = 0; voice.speaking = true; voice.agent = ev.agent; faceSpeech.begin(mid, ev.token, ev.agent); speak(ev.text, ev.voice, { onBoundary: () => faceSpeech.boundary(mid, ev.token), onEnd: done, onError: err => { toast(err.message); done(); } }); } else done();
       }
     } catch (_) { /* the next poll tries again */ }
     if (!dead) eventsTimer = setTimeout(pollEvents, 800);
@@ -281,6 +297,7 @@ export async function openCall(cid, room, onClosed = () => {}) {
       refresh(true);
     } catch (err) { toast(mediaMessage(err, "screen")); }
   }
+  $("#cFaces", el).onclick = () => { voice.facesOn = !voice.facesOn; store.set("faces", voice.facesOn ? "1" : "0"); holdSlots($("#stage", el), !voice.facesOn); drawHeader(); };
   $("#bMic", el).onclick = toggleMic;
   $("#bCam", el).onclick = toggleCam;
   $("#bShare", el).onclick = toggleShare;
@@ -292,6 +309,7 @@ export async function openCall(cid, room, onClosed = () => {}) {
     dead = true; active = null;
     clearTimeout(poller); clearTimeout(eventsTimer); clearInterval(clock); cancelAnimationFrame(meter);
     stopSpeaking(); voice.rec?.stop(); rtc.close();
+    releaseSlots(el);
     media.mic?.ctx.close();
     [media.mic?.stream, media.cam, media.screen].forEach(stop);
     thread?.destroy();

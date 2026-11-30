@@ -24,6 +24,8 @@ const ASSETS = [
   "js/dialog.js",
   "js/drawer.js",
   "js/external.js",
+  "js/face-settings.js",
+  "js/face.js",
   "js/forms.js",
   "js/groups.js",
   "js/help.js",

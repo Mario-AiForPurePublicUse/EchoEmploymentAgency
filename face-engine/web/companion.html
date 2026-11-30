@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Echo Companion</title>
+<meta name="color-scheme" content="light dark">
+<script src="theme.js"></script>
+<link rel="stylesheet" href="/css/app.css">
+<link rel="stylesheet" href="face.css">
+<link rel="stylesheet" href="companion.css">
+</head>
+<body>
+<main class="co" id="co">
+  <header class="co-top">
+    <a class="co-back" href="/" aria-label="Back to Echo">Echo</a>
+    <div class="co-who"><h1 id="coName">Companion</h1><p id="coJob" class="muted"></p></div>
+    <label class="co-pick" id="coPickWrap" hidden>Employee <select id="coPick"></select></label>
+    <div class="co-tools">
+      <button class="chip" id="coAnim" type="button" aria-pressed="true">Animation On</button>
+      <button class="chip" id="coFull" type="button">Full Screen</button>
+    </div>
+  </header>
+
+  <section class="co-stage" aria-label="Face">
+    <div class="face-slot co-face" id="coFace" data-face-slot="" data-face-role="companion"></div>
+    <p class="co-activity" id="coActivity" role="status" aria-live="polite">Loading…</p>
+    <p class="co-state" id="coNote" role="alert" hidden></p>
+  </section>
+
+  <section class="co-talk" aria-label="Talk">
+    <ol class="co-log" id="coLog" aria-live="polite"></ol>
+    <form class="co-send" id="coForm" autocomplete="off">
+      <input id="coText" type="text" maxlength="400" placeholder="Type something to say" aria-label="Message" required>
+      <button class="btn" type="submit">Send</button>
+      <button class="btn quiet" type="button" id="coStop">Interrupt</button>
+    </form>
+    <p class="muted small" id="coMode"></p>
+  </section>
+
+  <details class="co-more" open>
+    <summary>Voice and tests</summary>
+    <div class="co-grid">
+      <label>Voice<select id="coVoice"><option value="synthetic">Synthetic tones (no voice, plays from this page)</option><option value="browser">This browser's speech</option><option value="silent">Silent (captions only)</option></select></label>
+      <button class="btn quiet" type="button" id="coTone">Play the Synthetic Audio Test</button>
+    </div>
+    <div class="co-expr" id="coExpr" role="group" aria-label="Try an expression"></div>
+    <details class="co-up"><summary>Renderer's own states</summary><p class="muted small">These belong to the Open Bot Avatar library. Thinking and Blocked replace the face with a mark, which is why Echo does not use them.</p><div class="co-expr" id="coUp"></div></details>
+    <details class="co-model"><summary>Demonstration intelligence (optional)</summary>
+      <p class="muted small">Replies are written by fixed rules unless you point this page at a model running on this computer. That is a demonstration, not the employee: Echo does not install, start or download a model, and nothing is sent anywhere except the address you give, which must be on this computer.</p>
+      <div class="co-grid">
+        <label>Server<select id="coKind"><option value="ollama">Ollama</option><option value="openai">OpenAI-compatible (llama.cpp, LM Studio)</option></select></label>
+        <label>Address<input id="coBase" type="text" placeholder="http://127.0.0.1:11434" spellcheck="false"></label>
+        <label>Model<input id="coModel" type="text" placeholder="gemma3" spellcheck="false"></label>
+        <button class="btn quiet" type="button" id="coUse" aria-pressed="false">Use the Local Model</button>
+      </div>
+      <p class="small" id="coModelNote" role="status"></p>
+    </details>
+  </details>
+</main>
+<script type="module" src="companion.js"></script>
+</body>
+</html>

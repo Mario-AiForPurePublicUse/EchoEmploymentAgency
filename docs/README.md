@@ -16,7 +16,9 @@ This directory captures **what is observed**, **what is proposed**, **what is de
 - `architecture/` — agent responsibilities, communications, data flows and network design.
 - `runbooks/` — backup/recovery, deployment and incident response procedures.
 
-## Current documents (version 4.1.0)
+## Current documents (version 4.2.0)
+
+- [../face-engine/README.md](../face-engine/README.md): the Face Engine (permanent faces for AI employees), with its specifications, and the [acceptance demonstration](audits/2026-11-30-face-engine-acceptance.md).
 
 - [specs/](specs/): employees and the harness, routing and calls, execution and scheduling, models and devices, products and support, security and data.
 - [runbooks/backup-recovery.md](runbooks/backup-recovery.md), [design/ui-and-unslop.md](design/ui-and-unslop.md), [architecture/voice.md](architecture/voice.md), [integrations/](integrations/).

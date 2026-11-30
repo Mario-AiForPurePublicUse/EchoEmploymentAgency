@@ -243,8 +243,9 @@ def create_draft(con: sqlite3.Connection, actor: str, data: dict) -> dict:
                  clean.get("provider", ""), json.dumps(tools), json.dumps(clean.get("knowledge_scopes", ["shared"])), json.dumps(clean.get("resources", [])),
                  clean.get("privacy", "any"), clean.get("can_delegate", 0), clean.get("daily_token_limit"), clean.get("monthly_spend_cents"),
                  json.dumps({"required": required, "results": {}}), actor, now(), now()))
-    from app.services import harness_service
+    from app.services import face_service, harness_service
     harness_service.save(con, actor, pid, data.get("harness") or harness_service.default_config(con, pid), str(data.get("instructions", "")), quiet=True)
+    face_service.provision(con, pid, "approved", actor)                    # a new employee is given its face with its record, and keeps it for good
     con.execute("INSERT INTO employee_history(person_id,version,at,actor,change,before,after) VALUES(?,?,?,?,?,?,?)",
                 (pid, 1, now(), actor, "created as a draft", "{}", json.dumps({"name": name, "tools": tools})))
     activity_service.record(con, actor, "employee_drafted", "person", pid, f"{org_service.get_person(con, actor)['name']} saved a draft employee, {name}. A draft cannot do anything.")

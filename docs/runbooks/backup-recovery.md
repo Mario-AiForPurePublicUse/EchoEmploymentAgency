@@ -112,3 +112,15 @@ Rolling back **discards everything done in Echo after the snapshot you restore**
 | Rollback to 4.0.0 | Integration-tested: 4.0.0 refuses the version 5 file; restoring the version 4 copy works and later work is gone |
 | Real power loss, a full real disk, a Windows PC | Not tried |
 | The live instance | Not touched by this work |
+
+## Faces (4.2.0)
+
+The face of every AI employee is in three tables of the same database file (`visual_identities`, `visual_history`, `visual_prefs`), so every backup carries the faces and a restore brings back exactly the faces that were there. Nothing else needs to be copied or run.
+
+**Upgrading from 4.1.0.** The first start on 4.2.0 creates those tables (the schema version stays 5, so no copy of the old database is kept beside it: take your own backup first, as in step 1 above) and gives every employee without a face a **proposed** face, recorded in the activity log. Nothing existing changes: pictures stay until you approve a face.
+
+**Going back to 4.1.0.** Stop Echo, restore the backup you took, start 4.1.0. If you would rather keep the new data, 4.1.0 simply ignores the three tables.
+
+**Checking a face.** Administration, Employees, Manage, Visual Appearance, *Check Integrity*. A missing or wrong portrait is redrawn by *Repair*, and a damaged definition is made again from its stored seed, but only if the result has exactly the fingerprint the face was stored with. If it does not, nothing is changed and the way out is to restore from a backup.
+
+**Never** edit these tables by hand: `visual_history` refuses changes, and a face edited behind Echo's back fails its integrity check.

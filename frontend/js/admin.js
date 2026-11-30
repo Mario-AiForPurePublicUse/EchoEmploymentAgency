@@ -4,6 +4,8 @@ import { $, $$, ago, dateTime, enter, esc, notifyChange, skeleton, store, toast 
 import { ask, pill } from "./forms.js";
 import { confirmDialog, openDialog, closeDialog } from "./dialog.js";
 import { openWizard } from "./onboard.js";
+import { appearanceMarkup, mountAppearance } from "./face-settings.js";
+import { releaseSlots } from "./face.js";
 
 const TABS = [["overview", "Overview"], ["employees", "Employees"], ["computing", "Computing"], ["models", "Models"], ["work", "Work"], ["products", "Products"], ["costs", "Costs"], ["access", "Access"], ["knowledge", "Knowledge"], ["security", "Security"]];
 const LIFE = { draft: "st-cancelled", awaiting_qualification: "st-todo", awaiting_approval: "st-todo", approved: "st-review", active: "st-completed", paused: "st-active", maintenance: "st-active", suspended: "st-blocked", retired: "st-cancelled" };
@@ -26,6 +28,7 @@ export async function mount(host) {
   // ---- tabs -----------------------------------------------------------------------------------------------------
   const overview = d => `<section class="ucard"><h2>Health</h2><table class="htable"><tbody>${d.health.checks.map(c => `<tr><td>${esc(c.name)}</td><td>${pill(c.ok ? "OK" : c.severity === "fail" ? "Failed" : "Warning", c.ok ? "st-completed" : c.severity === "fail" ? "st-blocked" : "st-active")}</td><td class="muted">${esc(c.detail)}</td></tr>`).join("")}</tbody></table></section>
     <section class="ucard"><h2>This installation</h2><dl class="facts wide"><dt>Echo</dt><dd>v${esc(d.version.version)} <span class="muted small">build ${esc(d.version.build)}</span></dd><dt>Database version</dt><dd>${d.version.schema_version}</dd><dt>API compatibility</dt><dd>${esc(d.version.api_compat)}</dd><dt>Harness format</dt><dd>${d.version.harness_schema_version}</dd>
+      <dt>Faces</dt><dd>${d.faces.faces.approved || 0} approved${d.faces.faces.proposed ? `, ${d.faces.faces.proposed} proposed and waiting for you` : ""}. <span class="muted small">Face Engine ${esc(d.faces.engine)}, drawing with Open Bot Avatar ${esc(d.faces.upstream.version)}.</span></dd>
       <dt>Employees</dt><dd>${d.employees.length}, of which ${d.employees.filter(e => e.lifecycle === "active").length} active. <span class="muted small">None runs: no model is connected.</span></dd>
       <dt>Computing resources</dt><dd>${d.resources.length} registered, ${d.resources.filter(r => r.status === "available").length} available</dd><dt>Models</dt><dd>${d.models.length} recorded, ${d.models.filter(m => m.schedulable).length} approved for use</dd>
       <dt>Jobs</dt><dd>${Object.entries(d.jobs.counts).filter(([, n]) => n).map(([k, n]) => `${n} ${k.replace("_", " ")}`).join(", ") || "none"}${d.jobs.stopped ? ` ${pill("Execution stopped", "st-blocked")}` : ""}</dd>
@@ -169,9 +172,11 @@ export async function mount(host) {
       <h3>Controls</h3><p class="muted small">Each acts on one channel only. Muting voice does not stop work; stopping work does not end a call.</p>
       <div class="acts"><button class="btn quiet" data-ctl="${full.channel_state?.voice.muted ? "unmute" : "mute"}" type="button">${full.channel_state?.voice.muted ? "Unmute Voice" : "Mute Voice"}</button><button class="btn quiet" data-ctl="interrupt" type="button">Interrupt Voice</button>
         <button class="btn quiet" data-ctl="${full.channel_state?.execution.paused ? "resume" : "pause"}" type="button">${full.channel_state?.execution.paused ? "Resume Work" : "Pause Work"}</button><button class="btn danger" data-ctl="stop" type="button">Stop This Employee</button>${full.channel_state?.execution.stopped ? `<button class="btn quiet" data-ctl="clear_stop" type="button">Clear the Stop</button>` : ""}</div>
+      <h3>Visual Appearance</h3>${appearanceMarkup()}
       <h3>Configuration history</h3><div id="meHist" class="muted small">Loading…</div>
       <div class="acts"><button class="btn quiet" type="button" id="meClose">Close</button></div>`, { label: e.name });
-    $("#meX", card).onclick = $("#meClose", card).onclick = () => { closeDialog(); load(); };
+    $("#meX", card).onclick = $("#meClose", card).onclick = () => { releaseSlots(card); closeDialog(); load(); };
+    mountAppearance($("#meFace", card), pid).catch(err => { $("#meFace", card).textContent = `Visual Appearance could not be loaded: ${err.message}`; });
     api(`/employees/${pid}/history`).then(h => { $("#meHist", card).innerHTML = `<ul class="plain">${h.items.slice(0, 8).map(x => `<li>v${x.version} · ${esc(x.change)} <span class="muted">by ${esc(fullName(x.actor))}, ${esc(ago(x.at))}</span></li>`).join("")}</ul>`; }).catch(() => {});
     const run = async (fn, ok) => { try { await fn(); toast(ok); closeDialog(); await load(); } catch (err) { toast(err.message); } };
     $$("[data-to]", card).forEach(b => b.onclick = () => run(() => api(`/employees/${pid}/lifecycle`, { method: "POST", body: { to: b.dataset.to } }), "Moved."));

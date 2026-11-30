@@ -257,7 +257,8 @@ STALE_DAYS = 7
 STATUS_KINDS = {"development_version": "Development version", "latest_build": "Latest verified build", "distributed_version": "Distributed version", "tests": "Test results",
                 "readiness": "Production readiness", "ci": "CI", "crashes": "Crash reports", "analytics": "Analytics", "subscriptions": "Subscriptions", "health": "Service health"}
 ACK_STATES = ("prepared", "queued", "sent", "failed", "delivered")
-SENSITIVE_V4 = {"enable_auto_acknowledgments": "Turn on automatic customer acknowledgments", "approve_delegation": "Approve delegated work that needs the owner"}
+SENSITIVE_V4 = {"enable_auto_acknowledgments": "Turn on automatic customer acknowledgments", "approve_delegation": "Approve delegated work that needs the owner",
+                "replace_visual_identity": "Give an employee a new face"}
 NOTIFICATION_KINDS = {"message": "New message", "meeting": "Meeting invitation", "task_assigned": "Task assigned", "task_done": "Completed work", "task_blocked": "Blocked task",
                       "approval": "Pending approval", "ticket": "Customer support ticket", "bug": "Important bug report", "feature_request": "Feature request",
                       "product_status": "Product status change", "infrastructure": "Infrastructure failure", "deadline": "Approaching deadline"}

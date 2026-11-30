@@ -88,7 +88,7 @@ class Completeness(unittest.TestCase):
         areas = {"employees": "employees", "devices": "resources", "models": "models", "runtimes": "providers", "sessions": "sessions", "speaking permissions and who is speaking": "calls",
                  "jobs": "jobs", "workers": "resources", "failures": "blocked", "products": "products", "support": "mailbox", "backups": "backups", "health": "health",
                  "security events": "security", "costs": "costs", "accounts": "accounts", "sandbox": "sandbox", "media": "media", "repositories": "repositories", "attachments": "attachments",
-                 "approvals": "approvals", "delegations": "delegations", "usage": "usage"}
+                 "approvals": "approvals", "delegations": "delegations", "usage": "usage", "employee faces": "faces"}
         for area, key in areas.items():
             self.assertIn(key, d, area)
         self.assertIn("stopped", d["jobs"])                                                              # the emergency stop

@@ -1,6 +1,20 @@
 {
   "entries": [
     {
+      "version": "4.2.0",
+      "date": "2026-11-30",
+      "title": "Faces: every AI employee gets a permanent, recognizable animated face",
+      "items": [
+        "Every AI employee has one face of its own, made automatically from its permanent identifier: a body outline, eyes, two colours and a depth. No two employees share one, the same identifier always makes the same face, using only arithmetic every computer does identically (a pinned test checks it; it has run on macOS, and runs in the Windows build), and no human design is involved. A face is made once and kept: signing in, changing the model or voice, promotion, pause, suspension, the emergency stop, a restart and a restored backup all leave it exactly as it was. A new face happens only when a person asks for one and approves it in Approvals, and the old face stays in the history. (Implemented and tested.)",
+        "Claude Krish has a proposed face. His existing picture stays the one everyone sees until you approve the proposal in Administration, under Employees, Manage, Visual Appearance. After that the face is his picture everywhere: messages, lists, the organization chart, profiles and calls.",
+        "Faces move in calls, in a profile, and on a new standalone Companion page (/face/companion.html): a large face with its name and what it is doing, a place to type, spoken replies, interruption, full screen, an animation switch that leaves a still portrait, a way to try every expression, and an optional local model address that is clearly labelled as demonstration intelligence. The replies are fixed rules, not an AI model, and the face follows how loud the speech is and its rhythm, not its words. (Verified in a real browser on one Mac; not verified on Windows or on a phone.)",
+        "A face shows what the employee is doing without turning into a symbol: listening, speaking, thinking, working, waiting, awaiting approval, muted, interrupted, offline, pleased or reporting a problem, with at most one small round mark in a corner. Voice, writing and work are separate, so a face can keep speaking while a problem waits as a mark.",
+        "Visual Appearance, per employee: provider (Open Bot Avatar, a still portrait, or none), video, quality, reduced motion, material and automatic resource allocation, with a live preview. NVIDIA Audio2Face is listed as prepared and refuses with its real reason, because no GPU computer is connected. Settings change how a face is shown, never which face it is.",
+        "Turning video off destroys every renderer on the page: measured frame requests fall to zero and the still portrait remains. Faces off screen, in a hidden tab or beyond the computer's limit are still portraits, the limit adapts to how well the computer keeps up, and leaving a call or closing a profile releases everything at once. (Measured; frame rates on a visible, unthrottled window were not measured.)",
+        "Open Bot Avatar 0.5.2 (MIT, Dominik Scholz) is bundled unmodified in the program's own folder, pinned by revision and file hashes, with nothing loaded from the internet. Face Engine is version 0.1.0 and is versioned separately from Echo and from the renderer. See face-engine/README.md."
+      ]
+    },
+    {
       "version": "4.1.0",
       "date": "2026-11-29",
       "title": "Safety around activation, real audio between people, and a hardened support mailbox",

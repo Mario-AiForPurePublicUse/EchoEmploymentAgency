@@ -660,7 +660,7 @@ class Http(unittest.TestCase):
     def test_the_administration_overview_distinguishes_configured_simulated_and_connected(self):
         data = self.krish.get("/api/admin/overview").json()
         self.assertEqual(set(data), {"version", "employees", "resources", "models", "providers", "jobs", "delegations", "products", "approvals", "usage", "backups", "health", "blocked",
-                                     "mailbox", "workload", "sessions", "security", "costs", "sandbox", "accounts", "media", "repositories", "attachments", "calls"})
+                                     "mailbox", "workload", "sessions", "security", "costs", "sandbox", "accounts", "media", "repositories", "attachments", "calls", "faces"})
         self.assertIn("Not recorded", data["usage"]["cost"])
         self.assertEqual([p["kind"] for p in data["providers"] if p["connected"]], ["mock"])
         claude = next(e for e in data["employees"] if e["id"] == "claude-krish")

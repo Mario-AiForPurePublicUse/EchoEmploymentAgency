@@ -4,3 +4,5 @@
 *.cmd text eol=crlf
 *.bat text eol=crlf
 *.ps1 text eol=crlf
+# The vendored renderer is checked by file hash (face-engine/web/vendor/open-bot-avatar/SHA256SUMS), so no checkout may change a byte of it, whatever line-ending setting the machine has.
+face-engine/web/vendor/** -text

@@ -222,6 +222,7 @@ class RealLauncher(unittest.TestCase):
         shutil.copy(ROOT / "scripts" / "echo.py", home / "scripts" / "echo.py")
         shutil.copytree(ROOT / "backend", home / "backend", ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
         shutil.copytree(ROOT / "frontend", home / "frontend")
+        shutil.copytree(ROOT / "face-engine" / "web", home / "face-engine" / "web")           # Echo serves the Face Engine's browser files from here, so an install without them does not start
         (home / "docs").mkdir()
         shutil.copy(ROOT / "docs" / "changelog.json", home / "docs" / "changelog.json")
         subprocess.run([sys.executable, "-m", "venv", "--without-pip", str(home / ".venv")], check=True, capture_output=True)

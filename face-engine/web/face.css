@@ -1,0 +1,41 @@
+/*
+  The Face Engine's styles, shared by Echo and by the companion page. They use Echo's own colour names where the page has them and fall back to plain values where it does not,
+  and every colour here follows the page's light or dark theme. Nothing here animates by itself: the renderer moves a face, and a face that is off is a still image.
+*/
+.face-slot{position:relative;display:block;flex:none;width:var(--face-size,120px);aspect-ratio:1;line-height:0}
+.face-layer{position:absolute;inset:0;display:grid;place-items:center}
+.face-layer>*{width:100%;height:100%;display:block}
+.face-layer canvas{width:100%;height:100%}
+.face-portrait{overflow:visible}
+.face-slot[data-look="offline"] .face-layer{opacity:.5;filter:grayscale(.55)}
+.face-slot[data-face-error]{outline:2px dashed var(--blocked,#B3321B);outline-offset:3px;border-radius:12px}
+
+/* One small round mark in a corner: what the face is also doing, or waiting for. It never covers the eyes. */
+.face-badge{position:absolute;right:-2%;bottom:-2%;width:clamp(20px,17%,40px);aspect-ratio:1;border-radius:50%;display:grid;place-items:center;
+  background:var(--card,#fff);color:var(--ink2,#636368);box-shadow:0 0 0 2px var(--card,#fff),0 1px 5px rgba(0,0,0,.35)}
+.face-badge svg{width:64%;height:64%;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
+.face-badge[data-kind="problem"]{color:var(--blocked,#B3321B)}
+.face-badge[data-kind="approval"],.face-badge[data-kind="waiting"]{color:var(--waiting,#6B3FB5)}
+.face-badge[data-kind="working"]{color:var(--working,#8A5300)}
+.face-badge[data-kind="thinking"]{color:var(--todo,#2F5F9E)}
+.face-badge[data-kind="muted"],.face-badge[data-kind="offline"]{color:var(--off,#66666B)}
+
+/* A face in a list, a message or a chip: the still portrait on a quiet round backdrop instead of the initials. */
+.av.face{background:color-mix(in srgb,var(--ink,#1D1D1F) 7%,var(--card,#fff))}
+.av.face img{object-fit:contain;padding:11%}
+
+@media (prefers-contrast:more){.face-badge{box-shadow:0 0 0 2px var(--ink,#000)}}
+
+/* Visual Appearance, in an employee's card in Administration. */
+.vis{display:grid;gap:12px}
+.vis-row{display:flex;gap:18px;align-items:center;flex-wrap:wrap}
+.vis-preview{display:grid;justify-items:center;gap:4px;padding:14px;border-radius:var(--r-card,12px);background:var(--sunken,#EDEDF0);min-width:164px}
+.vis-meta{flex:1;min-width:220px}
+.vis-expr{display:flex;flex-wrap:wrap;gap:6px}
+.vis-form{display:grid;gap:6px}
+.vis-form label{display:grid;gap:3px;font-size:0.8125rem;font-weight:600}
+.vis-form label.check{display:flex;gap:8px;align-items:center;font-weight:500}
+.vis-form select,#vReason{font:inherit;padding:6px 8px;border-radius:var(--r-control,8px);border:1px solid var(--line-strong,#bbb);background:var(--card,#fff);color:var(--ink,#111)}
+.vis-form p{margin:0 0 6px}
+#vReason{flex:1;min-width:200px}
+.vis-hist summary{cursor:pointer;font-size:0.8125rem}

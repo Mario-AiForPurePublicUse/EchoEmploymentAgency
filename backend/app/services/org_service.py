@@ -187,4 +187,7 @@ def create_person(con: sqlite3.Connection, *, id: str, name: str, kind: str, job
     if kind == "agent" and register_employee:
         from app.services import employee_service
         employee_service.ensure_rows(con)                # a quick-added agent is Approved, not Active: nothing runs it until the owner activates it
+        if actor != "system":                            # a person who adds an agent gives it its face too; the start-up pass covers the rest
+            from app.services import face_service
+            face_service.provision(con, id, "approved", actor)
     return get_person(con, id)

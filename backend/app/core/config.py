@@ -17,6 +17,7 @@ def _database_file() -> Path:
 
 DB_PATH = _database_file()
 FRONTEND_DIR = ROOT / "frontend"
+FACE_WEB_DIR = ROOT / "face-engine" / "web"
 CHANGELOG_PATH = ROOT / "docs" / "changelog.json"
 
 SCHEMA_VERSION = 5      # raised whenever the tables change in a way an older database cannot follow

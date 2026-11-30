@@ -17,7 +17,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from app.api.routes import (admin, announcements, approvals, assistants, autopilot, calls, changelog, device_bridge, employees, ext_v1, knowledge, meetings, chat, health, home, memory, models,
+from app.api.routes import (admin, announcements, approvals, assistants, autopilot, calls, changelog, device_bridge, employees, ext_v1, face, knowledge, meetings, chat, health, home, memory, models,
                             notifications, people, products, projects, registry, session, signalling, support, tasks, usage)
 from app.core import auth, config
 from app.core import policy
@@ -51,7 +51,7 @@ async def lifespan(_app: FastAPI):
 app = FastAPI(title="Echo Employment Agency", lifespan=lifespan)
 
 for module in (health, session, people, chat, calls, announcements, autopilot, usage, assistants, support, meetings, tasks, approvals, memory, home, models, changelog,
-               employees, registry, products, notifications, knowledge, projects, admin, signalling):
+               employees, registry, products, notifications, knowledge, projects, admin, signalling, face):
     app.include_router(module.router, prefix="/api")
 app.include_router(ext_v1.router, prefix="/api")          # the AiNanban API has its own token authentication and its own error envelope
 app.include_router(device_bridge.router, prefix="/api")   # the device bridge has its own credential: a bearer token for one approved device
@@ -182,6 +182,21 @@ async def sign_in_gate(request: Request, call_next):
     return await call_next(request)
 
 
+# The Face Engine's pages (the companion) run only their own scripts, load nothing from another site, and may call only this server and a model on this computer.
+FACE_PAGE_POLICY = ("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; "
+                    "connect-src 'self' http://127.0.0.1:* http://localhost:*; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'self'")
+
+
+@app.middleware("http")
+async def face_page_policy(request: Request, call_next):
+    response = await call_next(request)
+    if request.url.path.startswith("/face/") and response.headers.get("content-type", "").startswith("text/html"):
+        response.headers["Content-Security-Policy"] = FACE_PAGE_POLICY
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["Referrer-Policy"] = "no-referrer"
+    return response
+
+
 @app.middleware("http")
 async def no_cache(request: Request, call_next):
     response = await call_next(request)
@@ -190,4 +205,5 @@ async def no_cache(request: Request, call_next):
     return response
 
 
+app.mount("/face", StaticFiles(directory=config.FACE_WEB_DIR, html=True), name="face-engine")      # the Face Engine's browser side: the companion page and the vendored renderer
 app.mount("/", StaticFiles(directory=config.FRONTEND_DIR, html=True), name="frontend")

@@ -30,6 +30,9 @@ GitHub Actions runs both on Windows and macOS (Python 3.11 and 3.13) on every pu
 | `integration/test_pwa.py` | The installable app, API level refusal, what is forgotten on sign-out (the page's code is run under Node when Node is installed) |
 | `integration/test_repository.py` | The read-only reader, the five documents, review and provenance (set `ECHO_LOCAL_AINANBAN` to parse real documents) |
 | `integration/test_notifications_admin.py` | What a push may carry; that Administration covers every area |
+| `integration/test_face_identity.py` | Faces: made once and kept through everything an employee goes through, concurrent and multi-process provisioning, approval and replacement, who may see and change what, integrity and recovery, the Companion's security policy |
+| `unit/test_face.py` | The generator and checker (determinism, strict geometry, distinct faces, invalid definitions), the portrait, Echo's checker against the real renderer, the pinned renderer's hashes |
+| `unit/test_face_engine_js.py` | Runs `face-engine/tests/node` under Node: the manager's lifecycle, limits and cleanup with a fake clock, states and precedence, speech, the Echo adapter, the Companion's decisions, and a scan that the engine has no network, storage or camera code |
 
 `python scripts/benchmark.py` measures latency distributions on this computer ([results in the 4.1.0 audit](../docs/audits/2026-11-29-operational-readiness-audit.md)).
 

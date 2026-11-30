@@ -1,6 +1,6 @@
 # Echo Employment Agency
 
-![Version](https://img.shields.io/badge/version-4.1.0-0B5D52)
+![Version](https://img.shields.io/badge/version-4.2.0-0B5D52)
 ![Python](https://img.shields.io/badge/python-3.11%2B-3776AB)
 ![FastAPI](https://img.shields.io/badge/FastAPI-009688)
 ![SQLite](https://img.shields.io/badge/SQLite-003B57)
@@ -36,6 +36,7 @@ Everything is kept: conversations, memory, decisions, meetings and logs. Anythin
 - **Voice meetings** from any room or an agent's profile: tiles with each person's activity, microphone and connection state, invite and remove people, a live transcript, and the call's own chat room.
 - A **conversation coordinator** so only one agent speaks at a time, a person can always interrupt, and agents cannot trigger each other in a loop.
 - **Audio between people** in a call, browser to browser and encrypted, set up over Echo's own signalling; a moderator controls who may speak (grant, revoke, invite, interrupt, mute); a media server (LiveKit) can be added later.
+- A **face for every AI employee**, made automatically and kept for good, drawn in the browser with no GPU: it listens, speaks, thinks, works, waits for approval and shows a problem without ever turning into a symbol. Faces move in calls and profiles, appear as still portraits everywhere else, and have a standalone Companion page. See [face-engine/](face-engine/README.md).
 - **Meeting notes** and history: decisions, action items and proposed tasks stay proposals until a person confirms them.
 
 **Work and organization**
@@ -144,6 +145,8 @@ Tailscale decides who can reach Echo. Echo still requires its own sign-in, and A
 
 A 4.0.0 database (version 4) is upgraded to 4.1.0 (version 5) in place the first time it starts, with a read-only copy kept beside it. **Take a backup with the running version first and follow [the upgrade and rollback steps](docs/runbooks/backup-recovery.md).** A 2.0.0 database is upgraded in place the first time 3.0.0 starts and keeps everything. Stop Echo and copy `data/echo.sqlite3` first; `data/` is not tracked by git. A 1.0.0 database is refused with an explanation: delete the file once and start again.
 
+A 4.1.0 database (version 5) opens in 4.2.0 as it is: Echo adds three tables for the faces and proposes a face for each existing employee, whose picture stays until you approve it. **Take a backup first** (see [the face notes in the backup runbook](docs/runbooks/backup-recovery.md#faces-420)).
+
 ### Running it without anyone signed in
 
 The background worker lives inside the server, so Echo has to keep running to read the mailbox. `Echo.command start --supervise` keeps it running safely: a server that stops after working is started again at most 5 times in 10 minutes, one that fails to start is not started again, and after giving up it leaves `data/crash-loop.json` and stays off until you run `start --reset-crash-loop` (see [deployment](docs/runbooks/deployment.md)). Starting at boot is not set up; the options for Windows and macOS are in [docs/integrations/support-mailbox.md](docs/integrations/support-mailbox.md).
@@ -239,6 +242,7 @@ On Windows the interpreter is `.venv\Scripts\python.exe`. [The workflow](.github
 
 ```
 frontend/            the interface (index.html, css/, js/)
+face-engine/         the Face Engine: browser engine, bundled Open Bot Avatar renderer, Companion page, specifications, tests
 backend/app/         api/, services/, voice/, connectors/, intelligence/, db/, core/, schemas/, background.py, main.py
 Echo.command, Echo.bat   the two files to double-click (Mac, Windows); both call scripts/echo.py
 scripts/             echo.py, the one launcher: setup, start, set-password, accounts, backup, health, check-backup, restore

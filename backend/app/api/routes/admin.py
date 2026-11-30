@@ -12,7 +12,7 @@ from app.core.util import now
 from app.db.session import connect
 from app.intelligence import providers
 from app.services import (account_service, ack_service, approval_service, budget_service, channel_service, media_service, meeting_service, repo_service, sandbox_service, delegation_service, employee_service, job_service, model_registry_service, notification_service,
-                          product_service, resource_service, usage_service)
+                          face_service, product_service, resource_service, usage_service)
 
 router = APIRouter()
 INFRA = "Only the administrator can see and use the administration screens."
@@ -63,6 +63,7 @@ def overview():
                 "media": media_service.status(), "calls": meeting_service.live_floors(con), "repositories": [{"product": p["id"], "name": p["name"], "sources": repo_service.sources(con, p["id"])} for p in product_service.list_products(con)],
                 "attachments": {"stored": con.execute("SELECT COUNT(*) FROM attachments WHERE state='clean'").fetchone()[0], "quarantined": con.execute("SELECT COUNT(*) FROM attachments WHERE state='quarantined'").fetchone()[0],
                                 "rejected": con.execute("SELECT COUNT(*) FROM attachments WHERE state='rejected'").fetchone()[0]},
+                "faces": face_service.overview(con),
                 "sessions": [dict(r) for r in con.execute("SELECT s.id, s.user_login, s.created_at, s.last_seen, s.expires_at, s.address, s.agent FROM sessions s WHERE s.revoked_at IS NULL AND s.expires_at>? ORDER BY s.last_seen DESC", (now(),))],
                 "security": [dict(r) for r in con.execute(f"SELECT * FROM activity_log WHERE kind IN ({','.join('?' * len(SECURITY_KINDS))}) ORDER BY id DESC LIMIT 40", SECURITY_KINDS)]}
 

@@ -7,6 +7,7 @@ import { canPromote, promoteDialog } from "./people.js";
 import { pill } from "./tasks.js";
 import { canSpeak, preview, voices } from "./voice.js";
 import { openCall } from "./call.js";
+import { faceSlot, mountSlots, releaseDetached } from "./face.js";
 
 /* Shrink a chosen photo to a 256 pixel square, so it is small enough to store and quick to show. */
 function squareDataUrl(file) {
@@ -59,7 +60,7 @@ function render(p, memory, onboarding) {
   const admin = can("organization");
   const reports = S.people.filter(x => x.reports_to === p.id);
   const d = openDrawer(`<div class="dhead"><span class="key">Profile</span><button class="x" type="button" id="dX" aria-label="Close the profile">×</button></div>
-    <div class="phero">${avatar(p.id, "xl", false)}
+    <div class="phero">${faceSlot(p.id, 96, "profile") || avatar(p.id, "xl", false)}
       <div><h2>${esc(p.name)}</h2><p class="muted">${esc(p.job_title)}</p>
         <div class="chips"><span class="pill">${esc(p.rank)}</span><span class="pill">${esc(p.employee_type)}</span><span class="pill ps-${esc(p.status)}">${esc(p.status_label)}</span></div></div></div>
     ${admin && p.origin !== "external" || canPromote(p) || canCall(p) ? `<div class="acts">${canCall(p) && inConversations(p) ? `<button class="btn" type="button" id="pVoiceCall">Voice Call</button>` : ""}${admin && p.origin !== "external" ? `<button class="btn quiet" type="button" id="pEdit">Edit Profile</button>
@@ -85,8 +86,9 @@ function render(p, memory, onboarding) {
       ${can("memory") ? `<form class="inline" id="memForm"><input id="memText" maxlength="500" placeholder="Add a note to memory" aria-label="Add a note to memory">
         <select id="memKind" aria-label="Type">${["note", "fact", "preference", "decision"].map(k => `<option value="${k}">${k[0].toUpperCase() + k.slice(1)}</option>`).join("")}</select>
         <select id="memScope" aria-label="Who can read it"><option value="private">Private</option><option value="shared">Shared</option></select>
-        <button class="btn quiet" type="submit">Add</button></form>` : ""}` : ""}`, { label: `${p.name}'s profile` });
+        <button class="btn quiet" type="submit">Add</button></form>` : ""}` : ""}`, { label: `${p.name}'s profile`, closed: releaseDetached });
 
+  if ($("[data-face-slot]", d)) mountSlots(d, () => ({})).catch(err => toast(err.message));              // the face moves in the profile; a failure is shown, and the still portrait stays
   $("#dX", d).onclick = closeDrawer;
   $("#dX", d).focus();
   const pv = $("#pPreview", d);
