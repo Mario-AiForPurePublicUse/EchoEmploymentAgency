@@ -1,0 +1,98 @@
+"""The three channels every employee has: Voice, Text, and Thinking and Execution.
+
+Each channel has its own queue (jobs.channel), its own flags (employee_channels) and its own controls, so using one never changes another:
+- Mute silences an employee's voice. It does not stop their work, their text or a call they are in.
+- Interrupt voice cancels what is being said or about to be said. Their background work carries on.
+- Pause work stops new execution jobs being claimed; a call stays connected. Resume undoes it.
+- Cancel a task ends one job; the call and the text channel are untouched.
+- Emergency stop ends all execution, for one employee or everyone, and refuses new work until a person clears it.
+
+The Thinking channel shows meaningful activity (job events: steps, tools, evidence, blockers), never a model's private reasoning.
+"""
+import sqlite3
+
+from app.core import policy
+from app.core.errors import Forbidden, Invalid
+from app.core.util import now
+from app.services import activity_service, employee_service, job_service, org_service
+
+
+def _human(con: sqlite3.Connection, actor: str) -> None:
+    if org_service.get_person(con, actor)["kind"] != "human":
+        raise Forbidden("Only a person can use these controls.")
+
+
+def _flag(con: sqlite3.Connection, pid: str, channel: str, flag: str, on: bool, note: str = "") -> None:
+    con.execute("""INSERT INTO employee_channels(person_id,channel,updated_at) VALUES(?,?,?) ON CONFLICT(person_id,channel) DO NOTHING""", (pid, channel, now()))
+    con.execute(f"UPDATE employee_channels SET {flag}=?, note=?, version=version+1, updated_at=? WHERE person_id=? AND channel=?", (1 if on else 0, note, now(), pid, channel))
+
+
+def state(con: sqlite3.Connection, pid: str) -> dict:
+    """The three channels side by side. Each has its own state; none is derived from another."""
+    employee_service.get(con, pid)
+    flags = {(r["channel"]): r for r in con.execute("SELECT * FROM employee_channels WHERE person_id=?", (pid,))}
+    out = {}
+    for ch in policy.EMPLOYEE_CHANNELS:
+        f = flags.get(ch)
+        counts = {s: n for s, n in con.execute("SELECT state, COUNT(*) FROM jobs WHERE employee_id=? AND channel=? GROUP BY state", (pid, ch))}
+        out[ch] = {"label": policy.EMPLOYEE_CHANNELS[ch], "muted": bool(f and f["muted"]), "paused": bool(f and f["paused"]), "stopped": bool(f and f["stopped"]) or job_service.stopped(con),
+                   "queued": counts.get("queued", 0) + counts.get("awaiting_approval", 0), "running": counts.get("running", 0), "uncertain": counts.get("uncertain", 0)}
+        out[ch]["state"] = ("stopped" if out[ch]["stopped"] else "muted" if out[ch]["muted"] else "paused" if out[ch]["paused"] else "busy" if out[ch]["running"] else "idle")
+    return out
+
+
+def mute(con: sqlite3.Connection, actor: str, pid: str, on: bool) -> dict:
+    _human(con, actor)
+    _flag(con, pid, "voice", "muted", on)
+    activity_service.record(con, actor, "voice_muted" if on else "voice_unmuted", "person", pid, f"{org_service.get_person(con, actor)['name']} {'muted' if on else 'unmuted'} {org_service.get_person(con, pid)['name']}'s voice.")
+    return state(con, pid)
+
+
+def interrupt_voice(con: sqlite3.Connection, actor: str, pid: str) -> dict:
+    """Stop what the employee is saying or about to say. Only voice jobs end."""
+    _human(con, actor)
+    ended = job_service.stop_employee(con, pid, "Voice interrupted by a person.", channel="voice")
+    activity_service.record(con, actor, "voice_interrupted", "person", pid, f"{org_service.get_person(con, actor)['name']} interrupted {org_service.get_person(con, pid)['name']}'s voice ({ended} cancelled).")
+    return {"cancelled": ended, "channels": state(con, pid)}
+
+
+def pause_work(con: sqlite3.Connection, actor: str, pid: str, on: bool) -> dict:
+    _human(con, actor)
+    _flag(con, pid, "execution", "paused", on)
+    activity_service.record(con, actor, "work_paused" if on else "work_resumed", "person", pid, f"{org_service.get_person(con, actor)['name']} {'paused' if on else 'resumed'} {org_service.get_person(con, pid)['name']}'s work.")
+    return state(con, pid)
+
+
+def cancel_task(con: sqlite3.Connection, actor: str, jid: int) -> dict:
+    _human(con, actor)
+    job = job_service.cancel(con, jid, actor)
+    activity_service.record(con, actor, "job_cancelled", "job", jid, f"{org_service.get_person(con, actor)['name']} cancelled {job['key']}.")
+    return job
+
+
+def emergency_stop(con: sqlite3.Connection, actor: str, pid: str | None = None) -> dict:
+    """Stop all execution now, for one employee or for everyone."""
+    _human(con, actor)
+    if pid:
+        for ch in policy.EMPLOYEE_CHANNELS:
+            _flag(con, pid, ch, "stopped", True, "Emergency stop")
+        ended = job_service.stop_employee(con, pid, "Emergency stop.")
+        who = org_service.get_person(con, pid)["name"]
+    else:
+        con.execute("INSERT INTO meta(key,value) VALUES(?,'1') ON CONFLICT(key) DO UPDATE SET value='1'", (job_service.STOPPED_KEY,))
+        ended = sum(job_service.stop_employee(con, r["person_id"], "Emergency stop.") for r in con.execute("SELECT person_id FROM employees"))
+        who = "everyone"
+    activity_service.record(con, actor, "emergency_stop", "person", pid or "all", f"{org_service.get_person(con, actor)['name']} used the emergency stop for {who}: {ended} jobs ended.")
+    return {"ended": ended}
+
+
+def clear_emergency_stop(con: sqlite3.Connection, actor: str, pid: str | None = None) -> dict:
+    _human(con, actor)
+    if pid:
+        for ch in policy.EMPLOYEE_CHANNELS:
+            _flag(con, pid, ch, "stopped", False)
+    else:
+        con.execute("UPDATE meta SET value='0' WHERE key=?", (job_service.STOPPED_KEY,))
+        con.execute("UPDATE employee_channels SET stopped=0, version=version+1, updated_at=?", (now(),))
+    activity_service.record(con, actor, "emergency_stop_cleared", "person", pid or "all", f"{org_service.get_person(con, actor)['name']} cleared the emergency stop for {'everyone' if not pid else pid}.")
+    return {"stopped": job_service.stopped(con)}

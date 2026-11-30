@@ -19,12 +19,15 @@ import re
 import time
 from dataclasses import dataclass, field
 
+from app.routing import router
+
 MAX_AGENT_CHAIN = 2
+SPEAKING_LEASE_SECONDS = 45.0       # the longest one turn of speech may last before the floor is taken back
+QUEUE_TTL_SECONDS = 20.0            # a prepared response that has waited this long is stale
 COOLDOWN_SECONDS = 6.0
 MIN_RELEVANCE = 0.7
 REPEAT_SIMILARITY = 0.6
 PRIORITY = {"addressed": 100, "coordinator": 50, "invited": 30, "volunteer": 10}
-ROOM_WORDS = re.compile(r"\b(everyone|everybody|team|folks|all of you|we)\b", re.I)
 
 
 @dataclass
@@ -35,10 +38,17 @@ class Agent:
     connected: bool = True
     muted: bool = False
     working: bool = False
+    aliases: tuple = ()
+    may_speak: bool = True      # permission to speak is separate from permission to hear. Without it, an agent can prepare and ask, not speak.
+    may_act: bool = False
+    revoked: bool = False       # access withdrawn: it cannot be woken or speak, and anything it was saying is cut off
 
     def names(self) -> list[str]:
         parts = self.name.split()
-        return [self.name, parts[0]] if len(parts) > 1 else [self.name]
+        return [self.name, *( [parts[0]] if len(parts) > 1 else [] ), *self.aliases]
+
+    def available(self) -> bool:
+        return self.connected and not self.muted and not self.revoked
 
 
 @dataclass
@@ -48,6 +58,7 @@ class Pending:
     turn: int
     priority: int
     order: int
+    at: float = 0.0
 
 
 def _words(text: str) -> set[str]:
@@ -60,9 +71,16 @@ def similar(a: str, b: str) -> float:
 
 
 class Coordinator:
-    def __init__(self, agents: list[Agent], clock=time.monotonic, max_chain: int = MAX_AGENT_CHAIN, cooldown: float = COOLDOWN_SECONDS):
+    def __init__(self, agents: list[Agent], clock=time.monotonic, max_chain: int = MAX_AGENT_CHAIN, cooldown: float = COOLDOWN_SECONDS,
+                 lease: float = SPEAKING_LEASE_SECONDS, queue_ttl: float = QUEUE_TTL_SECONDS):
         self.agents = {a.id: a for a in agents}
         self.clock, self.max_chain, self.cooldown = clock, max_chain, cooldown
+        self.lease, self.queue_ttl = lease, queue_ttl
+        self.addressee: str | None = None        # who is being spoken to now; a follow-up with no name goes to them
+        self.floor_since = 0.0                   # when the current speaker took the floor, for the speaking lease
+        self.sequence: dict[str, int] = {}       # the order a group request is answered in
+        self.pending_permission: dict[str, tuple] = {}
+        self.humans: list[router.Entry] = []     # the people in the room, so naming one of them is not mistaken for a question to the room
         self.turn = 0                       # raised each time a human starts or finishes speaking, so older responses go stale
         self.floor: str | None = None       # who is speaking now: an agent or a human
         self.token = 0
@@ -75,12 +93,15 @@ class Coordinator:
         self.speaking_token: dict[str, int] = {}
 
     # --- who hears what ----------------------------------------------------------------------------------
+    def entries(self) -> list[router.Entry]:
+        return [router.Entry(a.id, a.names(), "agent", a.available(), a.coordinator, True, True, a.may_speak, a.may_act) for a in self.agents.values()] + list(self.humans)
+
     def addressed(self, text: str, speaker: str = "") -> list[str]:
-        found = []
-        for a in self.agents.values():
-            if a.id != speaker and a.connected and not a.muted and any(re.search(rf"\b{re.escape(n)}\b", text, re.I) for n in a.names()):
-                found.append(a.id)
-        return found
+        """Agents the line speaks to by name (never one that merely appears in it). An unavailable agent is left out."""
+        people = [e for e in self.entries() if e.id != speaker]
+        names = [n for e in people for n in e.names]
+        found = [f["entry"].id for f in router._find(text, people) if router._addresses(text, f, names) and f["entry"].available]
+        return list(dict.fromkeys(found))
 
     def _wake(self, agent: str, reason: str) -> dict:
         self.woken[agent] = {"turn": self.turn, "reason": reason, "proposed": False}
@@ -96,13 +117,17 @@ class Coordinator:
             self.chain = 0
             self.woken = {}
             self.queue = []
-            named = self.addressed(text)
-            for a in named:
-                actions.append(self._wake(a, "addressed"))
-            if not named and ("?" in text or ROOM_WORDS.search(text)):
-                lead = next((a for a in self.agents.values() if a.coordinator and a.connected and not a.muted), None)
-                if lead:
-                    actions.append(self._wake(lead.id, "coordinator"))
+            decision = router.route(text, speaker, self.entries(), current=self.addressee)
+            if decision.kind == "clarify":
+                return [{"do": "clarify", "candidates": decision.candidates, "reason": decision.reason}]
+            if decision.kind == "sequential":
+                self.addressee = None
+            elif decision.addressee is not None:
+                self.addressee = decision.addressee
+            self.sequence = {t["id"]: i for i, t in enumerate(decision.targets)}
+            for t in decision.targets:
+                why = {"coordinator": "coordinator", "group request": "group"}.get(t["reason"], "addressed")
+                actions.append({**self._wake(t["id"], why), "may_speak": t["may_speak"], "may_act": t["may_act"], "context": t["context"]})
             return actions
         if self.chain >= self.max_chain:
             return [{"do": "drop", "agent": speaker, "reason": "loop guard"}] if self.addressed(text, speaker) else []
@@ -137,17 +162,22 @@ class Coordinator:
     # --- when an agent has something to say --------------------------------------------------------------------
     def propose(self, agent: str, text: str, turn: int, relevance: float = 1.0) -> list[dict]:
         a = self.agents.get(agent)
-        if a is None or not a.connected or a.muted:
-            return [{"do": "drop", "agent": agent, "reason": "not available"}]
+        if a is None or not a.connected or a.muted or a.revoked:
+            return [{"do": "drop", "agent": agent, "reason": "revoked" if a and a.revoked else "not available"}]
         if not text.strip():
             return [{"do": "drop", "agent": agent, "reason": "nothing to add"}]
         if turn != self.turn:
             return [{"do": "drop", "agent": agent, "reason": "stale"}]
+        if a.revoked:
+            return [{"do": "drop", "agent": agent, "reason": "revoked"}]
+        if not a.may_speak:                          # it may prepare an answer and ask; a person decides whether it may say it
+            self.pending_permission[agent] = (text, turn, relevance)
+            return [{"do": "request_permission", "agent": agent, "text": text, "turn": turn}]
         why = self.woken.get(agent, {}).get("reason", "volunteer")
-        by_human = why in ("addressed", "coordinator", "invited")
+        by_human = why in ("addressed", "coordinator", "invited", "group")
         if self.chain >= self.max_chain and not by_human:
             return [{"do": "drop", "agent": agent, "reason": "loop guard"}]
-        if why == "volunteer" and not a.coordinator and relevance < MIN_RELEVANCE:
+        if why in ("volunteer", "group") and not a.coordinator and relevance < MIN_RELEVANCE:
             return [{"do": "drop", "agent": agent, "reason": "not relevant"}]
         if why != "addressed" and self.clock() - self.last_spoke.get(agent, -1e9) < self.cooldown:
             return [{"do": "drop", "agent": agent, "reason": "cooldown"}]
@@ -155,9 +185,9 @@ class Coordinator:
             return [{"do": "drop", "agent": agent, "reason": "repeats"}]
         if agent in self.woken:
             self.woken[agent]["proposed"] = True
-        priority = PRIORITY["addressed"] if why in ("addressed", "addressed_by_agent") else PRIORITY["coordinator"] if a.coordinator else PRIORITY["invited"] if why == "invited" else PRIORITY["volunteer"]
+        priority = PRIORITY["addressed"] if why in ("addressed", "addressed_by_agent") else PRIORITY["coordinator"] if a.coordinator else PRIORITY["invited"] if why in ("invited", "group") else PRIORITY["volunteer"]
         self._order += 1
-        self.queue.append(Pending(agent, text, turn, priority, self._order))
+        self.queue.append(Pending(agent, text, turn, priority, self.sequence.get(agent, 10_000 + self._order), self.clock()))
         return self._advance()
 
     def finished(self, agent: str) -> list[dict]:
@@ -183,11 +213,69 @@ class Coordinator:
                 actions.append({"do": "drop", "agent": best.agent, "reason": "repeats"})
                 continue
             self.token += 1
+            self.floor_since = self.clock()
             self.floor, self.last_text = best.agent, best.text
             self.speaking_token[best.agent] = self.token
             actions.append({"do": "speak", "agent": best.agent, "text": best.text, "turn": best.turn, "token": self.token})
             break
         return actions
+
+    # --- the speaking floor: leases, expiry, disconnection and revoked access ---------------------------------------
+    def tick(self) -> list[dict]:
+        """Called regularly. Takes the floor back from a speaker who has gone past the lease, and drops responses that waited too long."""
+        actions = []
+        if self.floor in self.agents and self.clock() - self.floor_since > self.lease:
+            who = self.floor
+            actions.append({"do": "cancel", "agent": who, "token": self.speaking_token.get(who, self.token), "reason": "speaking lease ended"})
+            self.floor = None
+            self.speaking_token.pop(who, None)
+            self.last_spoke[who] = self.clock()
+        keep = []
+        for p in self.queue:
+            (actions.append({"do": "drop", "agent": p.agent, "reason": "expired"}) if self.clock() - p.at > self.queue_ttl else keep.append(p))
+        self.queue = keep
+        return actions + self._advance()
+
+    def _remove(self, agent: str, reason: str) -> list[dict]:
+        actions = []
+        if self.floor == agent:
+            actions.append({"do": "cancel", "agent": agent, "token": self.speaking_token.pop(agent, self.token), "reason": reason})
+            self.floor = None
+        for p in [p for p in self.queue if p.agent == agent]:
+            actions.append({"do": "drop", "agent": agent, "reason": reason})
+        self.queue = [p for p in self.queue if p.agent != agent]
+        self.woken.pop(agent, None)
+        self.pending_permission.pop(agent, None)
+        return actions + self._advance()
+
+    def disconnect(self, agent: str) -> list[dict]:
+        """The participant left or lost connection: whatever it was saying stops and its queued answers are dropped, so the floor never sits with someone who is gone."""
+        if agent in self.agents:
+            self.agents[agent].connected = False
+        return self._remove(agent, "disconnected")
+
+    def reconnect(self, agent: str) -> None:
+        if agent in self.agents:
+            self.agents[agent].connected = True
+
+    def revoke(self, agent: str) -> list[dict]:
+        """Access withdrawn. It can no longer be woken, queue or speak, and the token of anything in flight is gone, so late audio is refused."""
+        if agent in self.agents:
+            self.agents[agent].revoked = True
+            self.agents[agent].may_speak = False
+        return self._remove(agent, "revoked")
+
+    def grant_speak(self, agent: str) -> list[dict]:
+        """A manager lets an agent speak. A response it prepared for the current turn goes into the queue; an older one is dropped."""
+        if agent not in self.agents or self.agents[agent].revoked:
+            return [{"do": "drop", "agent": agent, "reason": "revoked" if agent in self.agents else "not available"}]
+        self.agents[agent].may_speak = True
+        held = self.pending_permission.pop(agent, None)
+        return self.propose(agent, *held) if held else []
+
+    def is_current(self, agent: str, token: int) -> bool:
+        """Is this audio still the one the floor was given for? Late or cancelled audio fails this and must not be played."""
+        return self.floor == agent and self.speaking_token.get(agent) == token
 
     # --- what each agent is doing, for the screen -----------------------------------------------------------------
     def set_working(self, agent: str, on: bool) -> None:
@@ -196,7 +284,7 @@ class Coordinator:
 
     def activity(self, agent: str) -> str:
         a = self.agents[agent]
-        if not a.connected:
+        if not a.connected or a.revoked:
             return "disconnected"
         if a.muted:
             return "muted"

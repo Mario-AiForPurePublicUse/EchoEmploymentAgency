@@ -22,7 +22,7 @@ from app.connectors import mail
 from app.core import config, policy
 from app.core.errors import Conflict, ExtError, Forbidden, Invalid, NotFound
 from app.core.util import now, ticket_key
-from app.services import activity_service, approval_service, assistant_service, audit_service, org_service
+from app.services import activity_service, approval_service, assistant_service, audit_service, notification_service, org_service, product_service
 
 TAG = re.compile(r"\[SUP-(\d{4,9})\]")        # at most 9 digits: anything longer is not one of our numbers, and a huge one must not reach the database
 MAX_BODY = 20_000
@@ -76,7 +76,8 @@ def _ticket(r: sqlite3.Row) -> dict:
     return {"id": r["id"], "key": ticket_key(r["id"]), "source": r["source"], "category": r["category"], "category_label": policy.TICKET_CATEGORIES.get(r["category"], r["category"]),
             "subject": r["subject"], "status": r["status"], "status_label": policy.TICKET_STATUS[r["status"]], "priority": r["priority"], "requester": r["requester"],
             "assistant_id": r["assistant_id"], "feature_stage": r["feature_stage"], "feature_label": policy.FEATURE_LABEL.get(r["feature_stage"] or "", ""),
-            "analysis": json.loads(r["analysis"]), "unread": bool(r["unread"]), "created_at": r["created_at"], "updated_at": r["updated_at"]}
+            "analysis": json.loads(r["analysis"]), "unread": bool(r["unread"]), "created_at": r["created_at"], "updated_at": r["updated_at"],
+            "product_id": r["product_id"], "assigned_to": r["assigned_to"], "app_version": r["app_version"], "release_id": r["release_id"], "needs_review": r["product_id"] is None}
 
 
 def _raw(con: sqlite3.Connection, tid: int) -> sqlite3.Row:
@@ -97,12 +98,12 @@ def get_ticket(con: sqlite3.Connection, tid: int, mark_read: bool = False) -> di
     return t
 
 
-def list_tickets(con: sqlite3.Connection, *, view: str = "queue", category: str | None = None, limit: int = 200) -> list[dict]:
-    """view: queue (unresolved), waiting, resolved, or all."""
-    where = {"queue": "status IN ('open','in_progress')", "waiting": "status='waiting_on_customer'", "resolved": "status IN ('resolved','closed')", "all": "1=1"}
+def list_tickets(con: sqlite3.Connection, *, view: str = "queue", category: str | None = None, limit: int = 200, product_id: str | None = None) -> list[dict]:
+    """view: queue (unresolved), waiting, resolved, all, or review (no product could be identified, so a person decides). product_id shows one product's tickets."""
+    where = {"queue": "status IN ('open','in_progress')", "waiting": "status='waiting_on_customer'", "resolved": "status IN ('resolved','closed')", "all": "1=1", "review": "product_id IS NULL AND status NOT IN ('resolved','closed')"}
     if view not in where:
-        raise Invalid("Choose queue, waiting, resolved or all.")
-    rows = con.execute(f"SELECT * FROM tickets WHERE {where[view]} AND (? IS NULL OR category=?) ORDER BY unread DESC, updated_at DESC LIMIT ?", (category, category, limit))
+        raise Invalid("Choose queue, waiting, resolved, all or review.")
+    rows = con.execute(f"SELECT * FROM tickets WHERE {where[view]} AND (? IS NULL OR category=?) AND (? IS NULL OR product_id=?) ORDER BY unread DESC, updated_at DESC LIMIT ?", (category, category, product_id, product_id, limit))
     out = []
     for r in rows:
         t = _ticket(r)
@@ -112,11 +113,16 @@ def list_tickets(con: sqlite3.Connection, *, view: str = "queue", category: str 
     return out
 
 
-def counts(con: sqlite3.Connection) -> dict:
-    q = lambda sql: con.execute(sql).fetchone()[0]
-    return {"queue": q("SELECT COUNT(*) FROM tickets WHERE status IN ('open','in_progress')"), "unread": q("SELECT COUNT(*) FROM tickets WHERE unread=1"),
-            "waiting": q("SELECT COUNT(*) FROM tickets WHERE status='waiting_on_customer'"), "features": q("SELECT COUNT(*) FROM tickets WHERE feature_stage IS NOT NULL AND feature_stage NOT IN ('released','rejected')"),
-            "drafts": q("SELECT COUNT(*) FROM ticket_messages WHERE state='draft'"), "failed": q("SELECT COUNT(*) FROM ticket_messages WHERE state='failed'")}
+def counts(con: sqlite3.Connection, product_id: str | None = None) -> dict:
+    p = " AND product_id=?" if product_id else ""
+    a = (product_id,) if product_id else ()
+    q = lambda sql, extra="": con.execute(sql + extra, a).fetchone()[0]
+    return {"queue": q("SELECT COUNT(*) FROM tickets WHERE status IN ('open','in_progress')", p), "unread": q("SELECT COUNT(*) FROM tickets WHERE unread=1", p),
+            "waiting": q("SELECT COUNT(*) FROM tickets WHERE status='waiting_on_customer'", p),
+            "features": q("SELECT COUNT(*) FROM tickets WHERE feature_stage IS NOT NULL AND feature_stage NOT IN ('released','rejected','duplicate','cancelled')", p),
+            "review": con.execute("SELECT COUNT(*) FROM tickets WHERE product_id IS NULL AND status NOT IN ('resolved','closed')").fetchone()[0] if not product_id else 0,
+            "drafts": con.execute("SELECT COUNT(*) FROM ticket_messages m JOIN tickets t ON t.id=m.ticket_id WHERE m.state='draft'" + p.replace("product_id", "t.product_id"), a).fetchone()[0],
+            "failed": con.execute("SELECT COUNT(*) FROM ticket_messages m JOIN tickets t ON t.id=m.ticket_id WHERE m.state='failed'" + p.replace("product_id", "t.product_id"), a).fetchone()[0]}
 
 
 # --- writing -----------------------------------------------------------------------------------------
@@ -128,13 +134,23 @@ def _store(con: sqlite3.Connection, tid: int, direction: str, channel: str, mess
     return _message(con.execute("SELECT * FROM ticket_messages WHERE id=?", (cur.lastrowid,)).fetchone())
 
 
-def _new_ticket(con: sqlite3.Connection, *, source: str, category: str, subject: str, requester: str, assistant_id: str | None = None, thread_key: str = "", body: str = "") -> int:
+def _new_ticket(con: sqlite3.Connection, *, source: str, category: str, subject: str, requester: str, assistant_id: str | None = None, thread_key: str = "", body: str = "",
+                product_id: str | None = None) -> int:
     stage = "submitted" if category == "feature_request" else None
     analysis = {"duplicates": _duplicates(con, f"{subject} {body}") if stage else [], "feasibility": "", "privacy_security": "", "proposal": "", "prepared_by": "",
                 "note": "No model is connected, so no analysis was prepared. A person writes it for now."} if stage else {}
-    cur = con.execute("INSERT INTO tickets(source,category,subject,requester,assistant_id,thread_key,feature_stage,analysis,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)",
-                      (source, category, subject[:200] or "(no subject)", requester, assistant_id, thread_key, stage, json.dumps(analysis), now(), now()))
+    cur = con.execute("INSERT INTO tickets(source,category,subject,requester,assistant_id,thread_key,feature_stage,analysis,created_at,updated_at,product_id) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                      (source, category, subject[:200] or "(no subject)", requester, assistant_id, thread_key, stage, json.dumps(analysis), now(), now(), product_id))
+    _announce(con, cur.lastrowid, category, product_id, subject)
     return cur.lastrowid
+
+
+def _announce(con: sqlite3.Connection, tid: int, category: str, product_id: str | None, subject: str) -> None:
+    """Tell the people who work this product (or, with no product yet, the administrators) that a ticket arrived."""
+    kind = {"bug": "bug", "feature_request": "feature_request"}.get(category, "ticket")
+    who = product_service._audience(con, product_id) if product_id else notification_service.admins(con)
+    where = f" for {product_service.get(con, product_id)['name']}" if product_id else " (no product identified: it is in the review queue)"
+    notification_service.notify(con, who, kind, f"{ticket_key(tid)}{where}: {subject[:80]}", subject=("ticket", tid), product_id=product_id, urgency="high" if category == "bug" else "normal")
 
 
 def _tell(con: sqlite3.Connection, tid: int, what: str, extra: dict | None = None) -> None:
@@ -183,9 +199,12 @@ def ingest_email(con: sqlite3.Connection, m: dict) -> tuple[dict | None, str]:
         _tell(con, tid, "ticket.update")
         return get_ticket(con, tid), "replied"
     category = classify(m["subject"], m["body"])
-    tid = _new_ticket(con, source="email", category=category, subject=m["subject"], requester=m["from_addr"], thread_key=m.get("thread_id", ""), body=m["body"])
+    product = product_service.product_for(con, to_address=m.get("mailbox") or "")          # from the mailbox Echo read it from, never from a header the sender wrote
+    tid = _new_ticket(con, source="email", category=category, subject=m["subject"], requester=m["from_addr"], thread_key=m.get("thread_id", ""), body=m["body"], product_id=product)
     _store(con, tid, "in", "email", m["message_id"], m["body"], sender=m["from_addr"], recipient=m["to_addr"], subject=m["subject"], at=m["at"])
-    activity_service.record(con, "system", "ticket_created", "ticket", tid, f"{ticket_key(tid)} was created from an email: {m['subject'][:80]} ({policy.TICKET_CATEGORIES[category]}).")
+    activity_service.record(con, "system", "ticket_created", "ticket", tid, f"{ticket_key(tid)} was created from an email: {m['subject'][:80]} ({policy.TICKET_CATEGORIES[category]})." + ("" if product else " No product could be identified, so it is in the review queue."))
+    from app.services import ack_service
+    ack_service.prepare(con, tid, m)
     return get_ticket(con, tid), "created"
 
 
@@ -218,7 +237,8 @@ def create_from_assistant(con: sqlite3.Connection, assistant: dict, *, client_re
         _log(con, tid, assistant["id"], "support_communication", f"{ticket_key(tid)} was linked to an email already received, so no second ticket was made.",
              permission=scope, explanation="The assistant named the email's Message-ID and the customer's address, and they match.", sources=["support mailbox", "assistant"])
         return get_ticket_for(con, assistant, tid), False
-    tid = _new_ticket(con, source="api", category=category, subject=subject, requester=requester_ref or assistant["id"], assistant_id=assistant["id"], body=body)
+    tid = _new_ticket(con, source="api", category=category, subject=subject, requester=requester_ref or assistant["id"], assistant_id=assistant["id"], body=body,
+                      product_id=product_service.product_for(con, assistant_id=assistant["id"]))
     _store(con, tid, "in", "api", message_id, body, sender=requester_ref or assistant["id"], subject=subject)
     activity_service.record(con, assistant["person_id"], "ticket_created", "ticket", tid, f"{ticket_key(tid)} was created by {assistant['id']}: {subject[:80]} ({policy.TICKET_CATEGORIES[category]}).")
     _log(con, tid, assistant["id"], "support_communication", f"{ticket_key(tid)} was created from the {assistant['id']} API ({policy.TICKET_CATEGORIES[category]}).", permission=scope, sources=["assistant"])
@@ -331,7 +351,7 @@ def approve_reply(con: sqlite3.Connection, message_id: int, by: str, connector=N
     if not con.execute("UPDATE ticket_messages SET state='approved', approved_by=? WHERE id=? AND state='draft'", (by, message_id)).rowcount:
         raise Conflict("This reply was already decided. Nothing was changed.")           # the draft is claimed in one step, so two clicks at once approve it once
     t = _ticket(_raw(con, m["ticket_id"]))
-    approval = approval_service.request(con, "send_external_message", f"Reply on {t['key']}: {m['subject'][:80]}", m["body"][:500], by, ticket_id=None)
+    approval = approval_service.request(con, "send_external_message", f"Reply on {t['key']}: {m['subject'][:80]}", m["body"][:500], by, ticket_id=None, notify=False)       # decided at once: nothing waits
     approval_service.decide(con, approval["id"], "approve", "Approved to send.", by)
     con.execute("UPDATE ticket_messages SET approval_id=? WHERE id=?", (approval["id"], message_id))
     _log(con, t["id"], by, "approval_decided", f"A reply on {t['key']} was approved to send.", permission="send_external_message", explanation="A person approved the text as written.")
@@ -423,7 +443,7 @@ def set_analysis(con: sqlite3.Connection, tid: int, by: str, **fields) -> dict:
     t = _raw(con, tid)
     if not t["feature_stage"]:
         raise Invalid("Only a feature request has an analysis.")
-    if t["feature_stage"] not in ("submitted", "under_analysis"):
+    if t["feature_stage"] not in ("submitted", "under_review", "under_analysis"):
         raise Invalid("The analysis can only be changed before it goes to a person for approval.")
     analysis = json.loads(t["analysis"])
     for key in ("feasibility", "privacy_security", "proposal"):
@@ -452,7 +472,7 @@ def _set_stage(con: sqlite3.Connection, tid: int, stage: str, by: str, note: str
     _tell(con, tid, "feature.status")
 
 
-def advance(con: sqlite3.Connection, tid: int, to: str, by: str, note: str = "") -> dict:
+def advance(con: sqlite3.Connection, tid: int, to: str, by: str, note: str = "", release_id: int | None = None) -> dict:
     """Move a feature request to its next stage. Approval and rejection are not moves: they come only from a person's decision on the approval."""
     t = _raw(con, tid)
     cur = t["feature_stage"]
@@ -462,6 +482,11 @@ def advance(con: sqlite3.Connection, tid: int, to: str, by: str, note: str = "")
         raise Invalid("Approving or rejecting a feature is a person's decision on its approval request, not a move. Decide it from the approvals.")
     if to not in policy.FEATURE_NEXT.get(cur, ()):
         raise Invalid(f"A feature cannot go from {policy.FEATURE_LABEL[cur]} to {policy.FEATURE_LABEL.get(to, to)}." + (f" From {policy.FEATURE_LABEL[cur]} it can go to: {', '.join(policy.FEATURE_LABEL[s] for s in policy.FEATURE_NEXT[cur])}." if cur in policy.FEATURE_NEXT else " It is finished."))
+    if to in policy.FEATURE_SIDE:                                # blocked, duplicate, deferred or cancelled: set first, then any waiting gate is closed so it cannot move the feature again
+        _set_stage(con, tid, to, by, note)
+        for gate in con.execute("SELECT id FROM approvals WHERE ticket_id=? AND status='pending'", (tid,)).fetchall():
+            approval_service.decide(con, gate["id"], "decline", f"The feature request was marked {policy.FEATURE_LABEL[to]}.", by)
+        return get_ticket(con, tid)
     analysis = json.loads(t["analysis"])
     if to == "awaiting_human_approval":
         missing = [label for key, label in (("feasibility", "feasibility"), ("privacy_security", "privacy and security"), ("proposal", "development proposal")) if not analysis.get(key, "").strip()]
@@ -479,6 +504,10 @@ def advance(con: sqlite3.Connection, tid: int, to: str, by: str, note: str = "")
         gate = _gate(con, tid, "release_to_production")
         if not gate or gate["status"] != "approved" or not _human(con, gate["decided_by"]) or gate["consumed_at"]:
             raise Forbidden("This cannot be marked released. It needs a separate person's approval to release, used once.")
+        release = con.execute("SELECT * FROM product_releases WHERE id=?", (release_id,)).fetchone() if release_id else None
+        if release is None or release["product_id"] != t["product_id"] or release["distribution"] != "distributed" or not release["evidence"].strip():
+            raise Invalid("A feature is marked released only against a release of its own product that was recorded as distributed, with evidence. Record that release first, then choose it here.")
+        con.execute("UPDATE tickets SET release_id=? WHERE id=?", (release_id, tid))
         approval_service.consume(con, gate["id"], "release_to_production")
     if cur == "awaiting_release_approval" and to == "testing":
         pending = _gate(con, tid, "release_to_production")
@@ -504,3 +533,43 @@ def on_approval_decided(con: sqlite3.Connection, approval: dict) -> None:
             _tell(con, tid, "feature.status", {"release_approved": True})
         else:
             _set_stage(con, tid, "testing", approval["decided_by"], approval["note"] or "Release was not approved.")
+
+
+# --- routing, ownership and priority -------------------------------------------------------------------------------------
+
+def set_product(con: sqlite3.Connection, tid: int, product_id: str, by: str) -> dict:
+    """A person puts a ticket from the review queue into a product. A ticket that has a product is not moved by anything a message says."""
+    _raw(con, tid)
+    if org_service.get_person(con, by)["kind"] != "human":
+        raise Forbidden("Only a person decides which product a ticket belongs to.")
+    p = product_service.get(con, product_id)
+    con.execute("UPDATE tickets SET product_id=?, updated_at=? WHERE id=?", (product_id, now(), tid))
+    activity_service.record(con, by, "ticket_product", "ticket", tid, f"{org_service.get_person(con, by)['name']} put {ticket_key(tid)} into {p['name']}.")
+    return get_ticket(con, tid)
+
+
+def assign(con: sqlite3.Connection, tid: int, person: str | None, by: str) -> dict:
+    """Give a ticket an owner. They must be able to see the ticket's product, and an AI employee must be allowed to be in conversations."""
+    t = _raw(con, tid)
+    if person:
+        from app.services import employee_service
+        org_service.get_person(con, person)
+        employee_service.require_present(con, person)
+        if t["product_id"] and not product_service.can_access(con, person, t["product_id"]):
+            raise Forbidden(f"{org_service.get_person(con, person)['name']} does not have access to that product, so the ticket cannot be assigned to them.")
+        if not t["product_id"]:
+            raise Invalid("Put the ticket into a product first.")
+    con.execute("UPDATE tickets SET assigned_to=?, updated_at=? WHERE id=?", (person, now(), tid))
+    activity_service.record(con, by, "ticket_assigned", "ticket", tid, f"{ticket_key(tid)} was assigned to {org_service.get_person(con, person)['name'] if person else 'no one'}.")
+    if person and org_service.get_person(con, person)["kind"] == "human":
+        notification_service.notify(con, [person], "ticket", f"{ticket_key(tid)} was assigned to you", t["subject"][:100], subject=("ticket", tid), product_id=t["product_id"], dedupe=f"assigned:ticket:{tid}:{person}")
+    return get_ticket(con, tid)
+
+
+def set_priority(con: sqlite3.Connection, tid: int, priority: str, by: str) -> dict:
+    if priority not in policy.PRIORITIES:
+        raise Invalid("Priority is low, normal, high or critical.")
+    _raw(con, tid)
+    con.execute("UPDATE tickets SET priority=?, updated_at=? WHERE id=?", (priority, now(), tid))
+    activity_service.record(con, by, "ticket_priority", "ticket", tid, f"{ticket_key(tid)} priority is now {priority}.")
+    return get_ticket(con, tid)

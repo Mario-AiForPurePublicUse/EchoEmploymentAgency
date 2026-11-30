@@ -10,9 +10,9 @@ router = APIRouter()
 
 
 @router.get("/tasks")
-def tasks():
+def tasks(user: dict = Depends(current_user)):
     with connect() as con:
-        return {"items": task_service.list_tasks(con)}
+        return {"items": task_service.list_tasks(con, viewer=user["person_id"])}
 
 
 @router.post("/tasks", status_code=201)
@@ -22,9 +22,9 @@ def new_task(body: TaskIn, request: Request, user: dict = Depends(current_user))
 
 
 @router.get("/tasks/{tid}")
-def task(tid: int):
+def task(tid: int, user: dict = Depends(current_user)):
     with connect() as con:
-        return task_service.get_task(con, tid)
+        return task_service.get_task(con, tid, viewer=user["person_id"])
 
 
 @router.patch("/tasks/{tid}")

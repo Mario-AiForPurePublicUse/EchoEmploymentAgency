@@ -121,9 +121,9 @@ ECHO_PUBLIC_URL=http://100.x.x.x:8770
 ```
 
 - `.env` is listed in `.gitignore` and is not committed. Do not put these values anywhere else in the repository, in chat, or in logs.
-- The launcher (`scripts/start.sh`, `scripts\start.cmd`, which run `scripts/echo.py start`) reads `.env` when it starts. A real environment variable with the same name wins over the file. Run the server some other way (for example `uvicorn` directly) and `.env` is not read.
+- The launcher (`Echo.command` on a Mac, `Echo.bat` on Windows, which run `scripts/echo.py`) reads `.env` when it starts, whatever editor saved it (Windows Notepad's UTF-8 marker and CRLF line endings are accepted). A real environment variable with the same name wins over the file. Run the server some other way (for example `uvicorn` directly) and `.env` is not read.
 - Echo reads the settings when it starts. After a change, restart it.
-- `.env.example` does not list the mailbox variables yet.
+- `.env.example` lists the mailbox variables, commented out.
 
 ## 5. Gmail setup, step by step
 
@@ -282,7 +282,7 @@ Common to both:
 - Run the launcher with the repository's own interpreter, so the Python version is the one the environment was made with: `.venv/bin/python scripts/echo.py start --host tailscale` (macOS), `.venv\Scripts\python.exe scripts\echo.py start --host tailscale` (Windows). The launcher needs Python 3.11 or newer.
 - The working directory is the repository root. The launcher reads `.env` there.
 - `--host tailscale` needs Tailscale to be running. If it is not, the launcher exits with `Cannot find this computer's Tailscale address. ...`. Make the task restart on failure.
-- The launcher refuses to listen on a non-local address until at least one account has a password (`scripts/set-password.sh krish`).
+- The launcher refuses to listen on a non-local address until at least one account has a password (`./Echo.command set-password krish`, or `Echo.bat set-password krish` on Windows).
 
 ### macOS (launchd)
 

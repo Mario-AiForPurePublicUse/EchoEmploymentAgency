@@ -39,15 +39,23 @@ def _who(con: sqlite3.Connection, pid: str) -> str:
     return row["name"] if row else pid
 
 
+def _with_lifecycle(con: sqlite3.Connection, people: list[dict]) -> list[dict]:
+    """The owner's decision about each AI employee (Draft, Approved, Active, ...). A person or an external assistant is always Active."""
+    found = {r["person_id"]: r["lifecycle"] for r in con.execute("SELECT person_id, lifecycle FROM employees")}
+    for p in people:
+        p["lifecycle"] = found.get(p["id"], "active")
+    return people
+
+
 def list_people(con: sqlite3.Connection) -> list[dict]:
-    return sorted((_person(r) for r in con.execute("SELECT * FROM people")), key=lambda p: (p["rank_order"], p["name"]))
+    return sorted(_with_lifecycle(con, [_person(r) for r in con.execute("SELECT * FROM people")]), key=lambda p: (p["rank_order"], p["name"]))
 
 
 def get_person(con: sqlite3.Connection, pid: str) -> dict:
     row = con.execute("SELECT * FROM people WHERE id=?", (pid,)).fetchone()
     if row is None:
         raise NotFound(f"There is no one called {pid}.")
-    return _person(row)
+    return _with_lifecycle(con, [_person(row)])[0]
 
 
 def org_tree(con: sqlite3.Connection) -> list[dict]:
@@ -167,7 +175,7 @@ def clear_picture(con: sqlite3.Connection, pid: str, actor: str) -> dict:
 
 def create_person(con: sqlite3.Connection, *, id: str, name: str, kind: str, job_title: str, rank: str, reports_to: str | None,
                   responsibilities: list[str] = (), permissions: list[str] = (), status: str = "active", summary: str = "",
-                  color: str = "#6B7C78", model_id: str | None = None, actor: str = "system") -> dict:
+                  color: str = "#6B7C78", model_id: str | None = None, actor: str = "system", register_employee: bool = True) -> dict:
     """Add someone to the organization. Not offered on any screen yet: it is how the chart grows later."""
     if rank not in policy.RANKS or kind not in policy.EMPLOYEE_TYPES or status not in policy.PRESENCE:
         raise Invalid("Rank, type or status is not one of the allowed values.")
@@ -176,4 +184,7 @@ def create_person(con: sqlite3.Connection, *, id: str, name: str, kind: str, job
     con.execute("INSERT INTO people(id,name,kind,job_title,rank,status,reports_to,responsibilities,permissions,summary,color,model_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
                 (id, name, kind, job_title, rank, status, reports_to, json.dumps(list(responsibilities)), json.dumps(list(permissions)), summary, color, model_id))
     activity_service.record(con, actor, "person_added", "person", id, f"{name} joined as {job_title}.")
+    if kind == "agent" and register_employee:
+        from app.services import employee_service
+        employee_service.ensure_rows(con)                # a quick-added agent is Approved, not Active: nothing runs it until the owner activates it
     return get_person(con, id)

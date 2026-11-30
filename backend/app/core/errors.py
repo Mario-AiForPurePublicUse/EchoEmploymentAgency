@@ -23,3 +23,12 @@ class ExtError(Exception):
     def __init__(self, code: str, message: str, status: int = 422, **extra):
         super().__init__(message)
         self.code, self.status, self.extra = code, status, extra
+
+
+class Failure(Exception):
+    """Something outside the request's control failed (a device, a provider, a mailbox, a queue that is full). It keeps where it failed (`stage`),
+    the underlying code, and the cause, so none of them is rewritten as a timeout or an unknown error on the way to the screen or the record."""
+
+    def __init__(self, stage: str, code: str, detail: str, status: int = 503):
+        super().__init__(f"[{stage}] {code}: {detail}")
+        self.stage, self.code, self.detail, self.status = stage, code, detail, status

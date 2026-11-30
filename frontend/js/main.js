@@ -1,6 +1,6 @@
 import { api } from "./api.js";
 import { loadPeople } from "./state.js";
-import { applyAppearance, esc } from "./util.js";
+import { applyAppearance, esc, toast } from "./util.js";
 
 applyAppearance();
 import { renderShell, route, startPulse } from "./shell.js";
@@ -61,4 +61,19 @@ async function boot() {
   if (session.authenticated) await start(); else showSignIn();
 }
 
+/* The installable app. A service worker keeps only the page's own files so it opens offline and says so; it never touches /api. It needs HTTPS (or localhost):
+   over plain http on a Tailscale address the browser refuses it, and Echo simply works as a normal page. */
+async function installable() {
+  if (!("serviceWorker" in navigator) || !(location.protocol === "https:" || location.hostname === "localhost")) return;
+  try {
+    const v = await api("/version");
+    const reg = await navigator.serviceWorker.register(`sw.js?v=${encodeURIComponent(v.build)}`);
+    reg.addEventListener("updatefound", () => {
+      const next = reg.installing;
+      next?.addEventListener("statechange", () => { if (next.state === "installed" && navigator.serviceWorker.controller) toast("Echo was updated. Reload this page to use the new version.", 12000); });
+    });
+  } catch (_) { /* Echo works without it */ }
+}
+
 boot();
+installable();

@@ -24,7 +24,7 @@ js/home.js, announce.js, board.js, tasks.js, org.js, usage.js, settings.js, help
 js/profile.js, people.js, drawer.js, dialog.js, attention.js
 ```
 
-Start it with `scripts/start.sh` from the repository root (Windows: `scripts\start.cmd`) and open http://127.0.0.1:8770.
+Start it by double-clicking `Echo.command` (Mac) or `Echo.bat` (Windows) in the repository folder; it opens http://127.0.0.1:8770.
 
 Rules the screens follow:
 

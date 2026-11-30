@@ -3,7 +3,7 @@ from contextlib import contextmanager
 from typing import Iterator
 
 from app.core import config
-from app.db.models import CHANNEL_COLUMNS, SCHEMA, USER_COLUMNS
+from app.db.models import CHANNEL_COLUMNS, SCHEMA, USER_COLUMNS, V4_COLUMNS
 
 
 @contextmanager
@@ -51,7 +51,38 @@ def _from_2(con: sqlite3.Connection) -> None:
     con.execute("PRAGMA foreign_keys = ON")
 
 
-UPGRADES = {2: _from_2}      # the database version each step starts from
+def ensure_columns(con: sqlite3.Connection) -> None:
+    """Add the version 4 columns to tables that were made by an earlier version. A column that is already there is skipped."""
+    for table, columns in V4_COLUMNS.items():
+        have = {r["name"] for r in con.execute(f"PRAGMA table_info({table})")}
+        for name, definition in columns:
+            if name not in have:
+                con.execute(f"ALTER TABLE {table} ADD COLUMN {name} {definition}")
+
+
+def _from_3(con: sqlite3.Connection) -> None:
+    """Version 4: employees, harnesses, models, computing devices, durable work, products, knowledge review and notifications.
+    Only adds: new tables and new columns with defaults. Every existing row is untouched, and the step can be run again if it stops halfway."""
+    con.executescript(SCHEMA)
+    ensure_columns(con)
+    con.execute("PRAGMA user_version = 4")
+
+
+UPGRADES = {2: _from_2, 3: _from_3}      # the database version each step starts from
+
+
+def _keep_copy(version: int) -> None:
+    """Before an upgrade, keep a copy of the database as it was, next to it (echo.sqlite3.v3.bak). An upgrade only adds, but a copy costs nothing and cannot be undone any other way."""
+    target = config.DB_PATH.with_name(f"{config.DB_PATH.name}.v{version}.bak")
+    if target.exists():
+        return
+    source, copy = sqlite3.connect(config.DB_PATH), sqlite3.connect(target)
+    try:
+        source.backup(copy)
+        copy.execute("PRAGMA journal_mode = DELETE")
+    finally:
+        copy.close()
+        source.close()
 
 
 def init_db() -> None:
@@ -62,6 +93,8 @@ def init_db() -> None:
         con.execute("PRAGMA journal_mode = WAL")
         exists = con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='people'").fetchone() is not None
         version = con.execute("PRAGMA user_version").fetchone()[0]
+        if exists and 0 < version < config.SCHEMA_VERSION:
+            _keep_copy(version)
         while exists and version < config.SCHEMA_VERSION:
             if version not in UPGRADES:
                 raise RuntimeError(
@@ -74,9 +107,12 @@ def init_db() -> None:
                 f"{config.DB_PATH} was made by a newer version of Echo Employment Agency (database version {version}, "
                 f"this one understands {config.SCHEMA_VERSION}). Update the program, or point ECHO_DB at another file.")
         con.executescript(SCHEMA)
+        ensure_columns(con)
         if not exists:
             from app.db.seed import seed
             seed(con, sample=config.sample_content())
             con.execute(f"PRAGMA user_version = {config.SCHEMA_VERSION}")
-        from app.services import assistant_service
+        from app.services import assistant_service, employee_service, product_service
         assistant_service.ensure_ainanban(con)           # AiNanban's profile and record, whether the database is new or upgraded
+        employee_service.ensure_rows(con)                # every agent has an employee record; an agent from an older database is Approved, not Active
+        product_service.ensure_ainanban(con)             # the first product workspace

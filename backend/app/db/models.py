@@ -21,7 +21,7 @@ USER_COLUMNS = f"""
   login TEXT PRIMARY KEY,                -- what is typed to sign in, in lower case
   person_id TEXT NOT NULL UNIQUE REFERENCES people(id),
   role TEXT NOT NULL CHECK(role IN ({_ROLES})),   -- the account permission. Separate from rank.
-  password_hash TEXT NOT NULL DEFAULT '',                   -- empty until the set-password script sets one
+  password_hash TEXT NOT NULL DEFAULT '',                   -- empty until the launcher's set-password command sets one
   session_days INTEGER NOT NULL DEFAULT 7 CHECK(session_days IN (1,7,30)),
   enter_sends INTEGER NOT NULL DEFAULT 1                    -- 1: Enter sends a message. 0: Command or Control with Enter sends.
 """
@@ -385,6 +385,452 @@ CREATE TABLE IF NOT EXISTS idempotency(
 
 CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
 
+-- ===== version 4 =====================================================================================================
+CREATE TABLE IF NOT EXISTS employees(
+  person_id TEXT PRIMARY KEY REFERENCES people(id),
+  uid TEXT NOT NULL UNIQUE,                                 -- permanent identifier, EMP-xxxxxxxx. Never reused and never tied to a model, voice or device.
+  department TEXT NOT NULL DEFAULT '',
+  lifecycle TEXT NOT NULL DEFAULT 'draft' CHECK(lifecycle IN ('draft','awaiting_qualification','awaiting_approval','approved','active','paused','maintenance','suspended','retired')),
+  personality TEXT NOT NULL DEFAULT '',
+  communication TEXT NOT NULL DEFAULT '{{}}',                 -- JSON: how they like to be addressed and how they write
+  aliases TEXT NOT NULL DEFAULT '[]',                       -- JSON: other names and titles people may use for them
+  provider TEXT NOT NULL DEFAULT '',                        -- a policy.PROVIDER_KINDS key
+  harness_version INTEGER NOT NULL DEFAULT 0,               -- the harness_versions row in use; 0 means none yet
+  tools TEXT NOT NULL DEFAULT '[]',                         -- JSON: the approved tools. Anything not listed is refused.
+  knowledge_scopes TEXT NOT NULL DEFAULT '[]',              -- JSON: shared knowledge it may read, such as "shared" or "product:ainanban"
+  resources TEXT NOT NULL DEFAULT '[]',                     -- JSON: the computing resources it may run on
+  privacy TEXT NOT NULL DEFAULT 'any' CHECK(privacy IN ('any','local_only')),
+  can_delegate INTEGER NOT NULL DEFAULT 0,
+  daily_token_limit INTEGER,                                -- empty: no limit set
+  monthly_spend_cents INTEGER,
+  qualification TEXT NOT NULL DEFAULT '{{}}',                 -- JSON: the tests required, and each result with who recorded it and when
+  config_version INTEGER NOT NULL DEFAULT 1,
+  created_by TEXT NOT NULL DEFAULT 'system',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  activated_at TEXT,
+  activated_by TEXT,
+  retired_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS employee_history(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  person_id TEXT NOT NULL REFERENCES people(id),
+  version INTEGER NOT NULL,
+  at TEXT NOT NULL,
+  actor TEXT NOT NULL,
+  change TEXT NOT NULL,
+  before TEXT NOT NULL DEFAULT '{{}}',
+  after TEXT NOT NULL DEFAULT '{{}}'
+);
+CREATE INDEX IF NOT EXISTS employee_history_by_person ON employee_history(person_id, id);
+
+CREATE TABLE IF NOT EXISTS harness_versions(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  person_id TEXT NOT NULL REFERENCES people(id),
+  version INTEGER NOT NULL,
+  schema_version INTEGER NOT NULL,
+  config TEXT NOT NULL,                                     -- JSON, validated by harness_service
+  instructions TEXT NOT NULL DEFAULT '',                    -- readable Markdown
+  created_by TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  UNIQUE(person_id, version)
+);
+
+CREATE TABLE IF NOT EXISTS storage_mappings(
+  id TEXT PRIMARY KEY,
+  label TEXT NOT NULL,
+  kind TEXT NOT NULL DEFAULT 'models',
+  location TEXT NOT NULL,                                   -- where it is on its own device, as the owner reported it. Never opened by Echo.
+  resource_id TEXT,
+  note TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS model_registry(
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  family TEXT NOT NULL DEFAULT '',
+  version TEXT NOT NULL DEFAULT '',
+  provenance TEXT NOT NULL DEFAULT '',
+  storage_id TEXT REFERENCES storage_mappings(id),
+  path TEXT NOT NULL DEFAULT '',                            -- relative to the storage mapping
+  format TEXT NOT NULL DEFAULT '',
+  quantization TEXT NOT NULL DEFAULT '',
+  size_bytes INTEGER,
+  sha256 TEXT NOT NULL DEFAULT '',
+  verified_at TEXT,
+  licence TEXT NOT NULL DEFAULT '',
+  modalities TEXT NOT NULL DEFAULT '[]',
+  runtimes TEXT NOT NULL DEFAULT '[]',
+  memory_mb INTEGER,
+  context_tokens INTEGER,
+  state TEXT NOT NULL DEFAULT 'discovered' CHECK(state IN ('discovered','quarantined','verified','approved','available','retired')),
+  state_reason TEXT NOT NULL DEFAULT '',
+  qualification TEXT NOT NULL DEFAULT 'not_run',
+  performance TEXT NOT NULL DEFAULT '{{}}',                   -- measured numbers only, each with who measured it and when
+  source TEXT NOT NULL DEFAULT 'manual',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS resources(
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  os TEXT NOT NULL DEFAULT '',
+  arch TEXT NOT NULL DEFAULT '',
+  ram_mb INTEGER,
+  gpu TEXT NOT NULL DEFAULT '[]',
+  storage_gb INTEGER,
+  runtimes TEXT NOT NULL DEFAULT '[]',                      -- what it reports it can run. A storage-only device lists none.
+  connectivity TEXT NOT NULL DEFAULT '',
+  state TEXT NOT NULL DEFAULT 'proposed' CHECK(state IN ('proposed','approved','revoked')),
+  concurrency INTEGER NOT NULL DEFAULT 1,
+  reserve_interactive INTEGER NOT NULL DEFAULT 0,           -- slots kept free for voice and text
+  constraints TEXT NOT NULL DEFAULT '{{}}',                   -- thermal and power limits
+  availability TEXT NOT NULL DEFAULT '{{}}',
+  last_heartbeat TEXT,
+  load INTEGER NOT NULL DEFAULT 0,
+  intermittent INTEGER NOT NULL DEFAULT 0,
+  simulated INTEGER NOT NULL DEFAULT 0,
+  created_by TEXT NOT NULL DEFAULT 'system',
+  created_at TEXT NOT NULL,
+  approved_by TEXT,
+  approved_at TEXT,
+  revoked_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS resource_models(
+  resource_id TEXT NOT NULL REFERENCES resources(id),
+  model_id TEXT NOT NULL REFERENCES model_registry(id),
+  runtime TEXT NOT NULL DEFAULT '',
+  loaded INTEGER NOT NULL DEFAULT 0,
+  reported_at TEXT NOT NULL,
+  PRIMARY KEY(resource_id, model_id)
+);
+
+CREATE TABLE IF NOT EXISTS device_invites(
+  code_hash TEXT PRIMARY KEY,                               -- SHA-256 of the pairing code. The code is shown once and never stored.
+  created_by TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL,
+  used_at TEXT,
+  resource_id TEXT REFERENCES resources(id),
+  claim_hash TEXT NOT NULL DEFAULT '',                      -- SHA-256 of the secret the device keeps to collect its credential after approval
+  claimed_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS device_credentials(
+  id TEXT PRIMARY KEY,
+  resource_id TEXT NOT NULL REFERENCES resources(id),
+  token_hash TEXT NOT NULL UNIQUE,
+  scopes TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  last_used_at TEXT,
+  revoked_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS jobs(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  employee_id TEXT NOT NULL REFERENCES people(id),
+  channel TEXT NOT NULL CHECK(channel IN ('voice','text','execution')),
+  kind TEXT NOT NULL,
+  title TEXT NOT NULL DEFAULT '',
+  payload TEXT NOT NULL DEFAULT '{{}}',
+  state TEXT NOT NULL DEFAULT 'queued' CHECK(state IN ('queued','running','awaiting_approval','succeeded','failed','cancelled','dead','uncertain')),
+  workload INTEGER NOT NULL DEFAULT 4 CHECK(workload BETWEEN 1 AND 5),
+  attempts INTEGER NOT NULL DEFAULT 0,
+  max_attempts INTEGER NOT NULL DEFAULT 3,
+  lease_token TEXT,                                         -- whoever holds the lease must show this to finish the job
+  lease_owner TEXT,
+  lease_expires_at TEXT,
+  heartbeat_at TEXT,
+  checkpoint TEXT NOT NULL DEFAULT '{{}}',
+  correlation_id TEXT NOT NULL,
+  parent_job_id INTEGER REFERENCES jobs(id),
+  delegation_id INTEGER,
+  depth INTEGER NOT NULL DEFAULT 0,
+  idempotency_key TEXT UNIQUE,
+  approval_id INTEGER REFERENCES approvals(id),
+  resource_id TEXT REFERENCES resources(id),
+  model_id TEXT,
+  external_effect INTEGER NOT NULL DEFAULT 0,               -- 1: running it may change something outside Echo, so an uncertain outcome must be reconciled before a retry
+  deadline TEXT,
+  not_before TEXT,
+  version INTEGER NOT NULL DEFAULT 1,
+  result TEXT,
+  error_stage TEXT NOT NULL DEFAULT '',
+  error_code TEXT NOT NULL DEFAULT '',
+  error_detail TEXT NOT NULL DEFAULT '',
+  cancel_requested INTEGER NOT NULL DEFAULT 0,
+  task_id INTEGER REFERENCES tasks(id),
+  product_id TEXT,
+  created_by TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  started_at TEXT,
+  finished_at TEXT
+);
+CREATE INDEX IF NOT EXISTS jobs_queue ON jobs(state, workload, id);
+CREATE INDEX IF NOT EXISTS jobs_by_employee ON jobs(employee_id, state);
+
+CREATE TABLE IF NOT EXISTS job_events(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  job_id INTEGER NOT NULL REFERENCES jobs(id),
+  at TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  data TEXT NOT NULL DEFAULT '{{}}',
+  correlation_id TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS job_events_by_job ON job_events(job_id, id);
+
+CREATE TABLE IF NOT EXISTS employee_channels(
+  person_id TEXT NOT NULL REFERENCES people(id),
+  channel TEXT NOT NULL CHECK(channel IN ('voice','text','execution')),
+  muted INTEGER NOT NULL DEFAULT 0,                         -- voice: no audio from this employee
+  paused INTEGER NOT NULL DEFAULT 0,                        -- execution: no new work is claimed
+  stopped INTEGER NOT NULL DEFAULT 0,                       -- the emergency stop for this employee
+  note TEXT NOT NULL DEFAULT '',
+  version INTEGER NOT NULL DEFAULT 1,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY(person_id, channel)
+);
+
+CREATE TABLE IF NOT EXISTS delegations(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  requested_by TEXT NOT NULL REFERENCES people(id),
+  assigned_to TEXT NOT NULL REFERENCES people(id),
+  objective TEXT NOT NULL,
+  parent_task_id INTEGER REFERENCES tasks(id),
+  parent_delegation_id INTEGER REFERENCES delegations(id),
+  root_id INTEGER,
+  depth INTEGER NOT NULL DEFAULT 0,
+  product_id TEXT,
+  correlation_id TEXT NOT NULL,
+  tools TEXT NOT NULL DEFAULT '[]',
+  data_scope TEXT NOT NULL DEFAULT '[]',
+  priority TEXT NOT NULL DEFAULT 'normal',
+  deadline TEXT,
+  deliverable TEXT NOT NULL DEFAULT '',
+  verification TEXT NOT NULL DEFAULT '',
+  budget_tokens INTEGER,
+  approval_status TEXT NOT NULL DEFAULT 'not_required' CHECK(approval_status IN ('not_required','pending','approved','declined')),
+  approval_id INTEGER REFERENCES approvals(id),
+  state TEXT NOT NULL DEFAULT 'proposed' CHECK(state IN ('proposed','queued','done','failed','cancelled')),
+  job_id INTEGER REFERENCES jobs(id),
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS routing_state(
+  conversation_id TEXT PRIMARY KEY,
+  addressee TEXT,
+  turn INTEGER NOT NULL DEFAULT 0,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS conversation_permissions(
+  conversation_id TEXT NOT NULL,
+  person_id TEXT NOT NULL REFERENCES people(id),
+  hear INTEGER NOT NULL DEFAULT 1,
+  context INTEGER NOT NULL DEFAULT 1,
+  speak INTEGER NOT NULL DEFAULT 1,
+  act INTEGER NOT NULL DEFAULT 0,
+  revoked_at TEXT,
+  PRIMARY KEY(conversation_id, person_id)
+);
+
+CREATE TABLE IF NOT EXISTS objectives(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  title TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','achieved','dropped')),
+  owner_id TEXT REFERENCES people(id),
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS projects(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  title TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  objective_id INTEGER REFERENCES objectives(id),
+  product_id TEXT REFERENCES products(id),
+  status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','on_hold','done','dropped')),
+  owner_id TEXT REFERENCES people(id),
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS milestones(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  title TEXT NOT NULL,
+  project_id INTEGER REFERENCES projects(id),
+  product_id TEXT REFERENCES products(id),
+  due_at TEXT,
+  status TEXT NOT NULL DEFAULT 'open' CHECK(status IN ('open','done','dropped')),
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS task_dependencies(
+  task_id INTEGER NOT NULL REFERENCES tasks(id),
+  depends_on INTEGER NOT NULL REFERENCES tasks(id),
+  PRIMARY KEY(task_id, depends_on)
+);
+
+CREATE TABLE IF NOT EXISTS task_evidence(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  task_id INTEGER NOT NULL REFERENCES tasks(id),
+  kind TEXT NOT NULL,                                       -- test_result | link | note | file | log
+  text TEXT NOT NULL,
+  added_by TEXT NOT NULL,
+  verified_by TEXT,
+  verified_at TEXT,
+  at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS products(
+  id TEXT PRIMARY KEY,                                      -- permanent, for example ainanban
+  name TEXT NOT NULL,
+  icon TEXT NOT NULL DEFAULT '',                            -- a small image as a data URL, or empty
+  color TEXT NOT NULL DEFAULT '#0E3A36',
+  description TEXT NOT NULL DEFAULT '',
+  platform TEXT NOT NULL DEFAULT 'cross_platform',
+  status TEXT NOT NULL DEFAULT 'in_development',
+  owner_id TEXT REFERENCES people(id),
+  repository TEXT NOT NULL DEFAULT '{{}}',                    -- JSON: url, branch, notes. Nothing is fetched from it.
+  settings TEXT NOT NULL DEFAULT '{{}}',                      -- JSON: monitoring, notifications, acknowledgments
+  support_address TEXT NOT NULL DEFAULT '',
+  auto_ack INTEGER NOT NULL DEFAULT 0,                      -- 1 only after the owner approved live automatic acknowledgments
+  created_at TEXT NOT NULL,
+  archived_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS product_members(
+  product_id TEXT NOT NULL REFERENCES products(id),
+  person_id TEXT NOT NULL REFERENCES people(id),
+  responsibility TEXT NOT NULL DEFAULT '',
+  PRIMARY KEY(product_id, person_id)
+);
+
+CREATE TABLE IF NOT EXISTS product_releases(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  product_id TEXT NOT NULL REFERENCES products(id),
+  version TEXT NOT NULL,
+  build TEXT NOT NULL DEFAULT '',
+  released_on TEXT,
+  notes TEXT NOT NULL DEFAULT '',
+  test_status TEXT NOT NULL DEFAULT 'unknown',
+  distribution TEXT NOT NULL DEFAULT 'not_distributed',
+  evidence TEXT NOT NULL DEFAULT '',                        -- what shows it reached users: a store page, a build number from the store, a screenshot note
+  approval_id INTEGER REFERENCES approvals(id),
+  limitations TEXT NOT NULL DEFAULT '',
+  source TEXT NOT NULL DEFAULT 'manual',
+  created_by TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  UNIQUE(product_id, version, build)
+);
+
+CREATE TABLE IF NOT EXISTS product_status(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  product_id TEXT NOT NULL REFERENCES products(id),
+  kind TEXT NOT NULL,
+  value TEXT NOT NULL,
+  source TEXT NOT NULL DEFAULT 'manual',
+  origin TEXT NOT NULL DEFAULT '',                          -- who or what reported it: a person, a document, an integration name
+  checked_at TEXT NOT NULL,
+  verification TEXT NOT NULL DEFAULT 'unverified',
+  version TEXT NOT NULL DEFAULT '',
+  owner_id TEXT REFERENCES people(id),
+  connection TEXT NOT NULL DEFAULT 'not_connected'
+);
+CREATE INDEX IF NOT EXISTS product_status_by_product ON product_status(product_id, kind, id);
+
+CREATE TABLE IF NOT EXISTS product_audits(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  product_id TEXT NOT NULL REFERENCES products(id),
+  title TEXT NOT NULL,
+  severity TEXT NOT NULL DEFAULT 'medium' CHECK(severity IN ('low','medium','high','critical')),
+  state TEXT NOT NULL DEFAULT 'open' CHECK(state IN ('open','accepted','resolved')),
+  detail TEXT NOT NULL DEFAULT '',
+  evidence TEXT NOT NULL DEFAULT '',                        -- required before a finding can be marked resolved
+  source TEXT NOT NULL DEFAULT 'manual',
+  document TEXT NOT NULL DEFAULT '',
+  reviewed INTEGER NOT NULL DEFAULT 0,                      -- 1: the owner reviewed an imported finding and attached it to this product
+  created_by TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  resolved_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS product_routes(
+  address TEXT PRIMARY KEY,                                 -- a mailbox address, lower case
+  product_id TEXT NOT NULL REFERENCES products(id)
+);
+
+CREATE TABLE IF NOT EXISTS ack_templates(
+  product_id TEXT NOT NULL REFERENCES products(id),
+  category TEXT NOT NULL,
+  subject TEXT NOT NULL,
+  body TEXT NOT NULL,
+  enabled INTEGER NOT NULL DEFAULT 1,
+  PRIMARY KEY(product_id, category)
+);
+
+CREATE TABLE IF NOT EXISTS acknowledgments(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  ticket_id INTEGER NOT NULL UNIQUE REFERENCES tickets(id),   -- one acknowledgment per ticket, ever
+  product_id TEXT NOT NULL REFERENCES products(id),
+  to_address TEXT NOT NULL,
+  subject TEXT NOT NULL,
+  body TEXT NOT NULL,
+  state TEXT NOT NULL DEFAULT 'prepared' CHECK(state IN ('prepared','queued','sent','failed','delivered')),
+  mode TEXT NOT NULL DEFAULT 'simulated' CHECK(mode IN ('simulated','live')),
+  attempts INTEGER NOT NULL DEFAULT 0,
+  error_stage TEXT NOT NULL DEFAULT '',
+  error_code TEXT NOT NULL DEFAULT '',
+  error_detail TEXT NOT NULL DEFAULT '',
+  provider_id TEXT NOT NULL DEFAULT '',
+  claimed_at TEXT,                                          -- when a live send began. Only one send of an acknowledgment can begin.
+  created_at TEXT NOT NULL,
+  sent_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS notifications(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  person_id TEXT NOT NULL REFERENCES people(id),
+  kind TEXT NOT NULL,
+  urgency TEXT NOT NULL DEFAULT 'normal',
+  title TEXT NOT NULL,
+  body TEXT NOT NULL DEFAULT '',
+  subject_type TEXT NOT NULL DEFAULT '',
+  subject_id TEXT NOT NULL DEFAULT '',
+  product_id TEXT,
+  dedupe_key TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  read_at TEXT,
+  UNIQUE(person_id, dedupe_key)
+);
+CREATE INDEX IF NOT EXISTS notifications_by_person ON notifications(person_id, id);
+
+CREATE TABLE IF NOT EXISTS notification_prefs(
+  person_id TEXT NOT NULL REFERENCES people(id),
+  product_id TEXT NOT NULL DEFAULT '',                      -- empty: applies everywhere
+  muted_kinds TEXT NOT NULL DEFAULT '[]',
+  min_urgency TEXT NOT NULL DEFAULT 'low',
+  quiet_start TEXT NOT NULL DEFAULT '',                     -- HH:MM in UTC; empty: no quiet hours
+  quiet_end TEXT NOT NULL DEFAULT '',
+  PRIMARY KEY(person_id, product_id)
+);
+
+CREATE TRIGGER IF NOT EXISTS employee_history_no_update BEFORE UPDATE ON employee_history
+BEGIN SELECT RAISE(ABORT, 'The employee configuration history can only be added to.'); END;
+CREATE TRIGGER IF NOT EXISTS employee_history_no_delete BEFORE DELETE ON employee_history
+BEGIN SELECT RAISE(ABORT, 'The employee configuration history can only be added to.'); END;
+CREATE TRIGGER IF NOT EXISTS job_events_no_update BEFORE UPDATE ON job_events
+BEGIN SELECT RAISE(ABORT, 'Job events can only be added to.'); END;
+CREATE TRIGGER IF NOT EXISTS job_events_no_delete BEFORE DELETE ON job_events
+BEGIN SELECT RAISE(ABORT, 'Job events can only be added to.'); END;
+CREATE TRIGGER IF NOT EXISTS harness_versions_no_update BEFORE UPDATE ON harness_versions
+BEGIN SELECT RAISE(ABORT, 'A harness version never changes. Save a new version instead.'); END;
+
 CREATE TRIGGER IF NOT EXISTS activity_log_no_update BEFORE UPDATE ON activity_log
 BEGIN SELECT RAISE(ABORT, 'The activity log can only be added to.'); END;
 CREATE TRIGGER IF NOT EXISTS activity_log_no_delete BEFORE DELETE ON activity_log
@@ -398,3 +844,16 @@ BEGIN SELECT RAISE(ABORT, 'The decision log can only be added to.'); END;
 CREATE TRIGGER IF NOT EXISTS decision_log_no_delete BEFORE DELETE ON decision_log
 BEGIN SELECT RAISE(ABORT, 'The decision log can only be added to.'); END;
 """
+
+
+# Columns added to tables that already exist in a version 3 database. Applied on every start: a column already there is skipped,
+# so a new database and an upgraded one end up identical.
+V4_COLUMNS = {
+    "tickets": [("product_id", "TEXT REFERENCES products(id)"), ("assigned_to", "TEXT REFERENCES people(id)"), ("app_version", "TEXT NOT NULL DEFAULT ''"), ("release_id", "INTEGER")],
+    "tasks": [("product_id", "TEXT REFERENCES products(id)"), ("project_id", "INTEGER REFERENCES projects(id)"), ("milestone_id", "INTEGER REFERENCES milestones(id)"),
+              ("objective_id", "INTEGER REFERENCES objectives(id)"), ("due_at", "TEXT"), ("acceptance", "TEXT NOT NULL DEFAULT ''")],
+    "memory": [("product_id", "TEXT REFERENCES products(id)"), ("category", "TEXT NOT NULL DEFAULT 'general'"), ("title", "TEXT NOT NULL DEFAULT ''"),
+               ("verification", "TEXT NOT NULL DEFAULT 'unverified'"), ("review", "TEXT NOT NULL DEFAULT 'approved'"), ("version", "INTEGER NOT NULL DEFAULT 1"),
+               ("superseded_by", "INTEGER"), ("provenance", "TEXT NOT NULL DEFAULT '{}'"), ("reviewed_by", "TEXT"), ("reviewed_at", "TEXT"), ("retain_until", "TEXT")],
+    "approvals": [("binding", "TEXT NOT NULL DEFAULT ''"), ("expires_at", "TEXT")],
+}

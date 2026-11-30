@@ -8,6 +8,7 @@ from unittest import mock
 
 _tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
 os.environ.setdefault("ECHO_DB", str(Path(_tmp.name) / "shared.sqlite3"))       # must be set before the app is imported
+os.environ.setdefault("ECHO_BACKUP_DIR", str(Path(_tmp.name) / "backups"))     # a test must never write a backup into the real data folder
 os.environ.setdefault("ECHO_WORKER", "0")            # the background worker is exercised directly, never on a timer
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "backend"))
 

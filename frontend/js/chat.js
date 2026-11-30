@@ -1,5 +1,5 @@
 import { api } from "./api.js";
-import { S, avatar, fullName, person, stack } from "./state.js";
+import { S, avatar, fullName, inConversations, person, stack } from "./state.js";
 import { $, $$, ago, enter, esc, skeleton, store, toast } from "./util.js";
 import { mountRoom, roomTitle } from "./room.js";
 import { membersDialog, newGroupDialog } from "./groups.js";
@@ -28,7 +28,7 @@ export async function mount(host) {
       <small>${esc(sub)}</small></span><span class="when">${c?.last ? esc(ago(c.last.at)) : ""}</span></button>`;
 
   function drawList() {
-    const others = S.people.filter(p => p.id !== S.me && p.origin !== "external");
+    const others = S.people.filter(p => p.id !== S.me && inConversations(p));
     const groups = channels.filter(c => c.kind === "group"), live = groups.filter(c => !c.archived), old = groups.filter(c => c.archived);
     const calls = channels.filter(c => c.kind === "call");
     const grp = c => row("channel:" + c.id, stack(c.members), c.name, preview(c) || `${c.members.length} people`, c);

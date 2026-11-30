@@ -28,6 +28,7 @@ function squareDataUrl(file) {
 const list = items => items.length ? `<ul class="plain">${items.map(i => `<li>${esc(i)}</li>`).join("")}</ul>` : `<p class="empty">Nothing listed.</p>`;
 /* An internal AI agent: the kind that can take part in a voice call and has a voice. */
 const canCall = p => p.kind === "agent" && p.origin !== "external" && p.id !== S.me;
+const inConversations = p => ["approved", "active", "paused", "maintenance"].includes(p.lifecycle);       // a draft, suspended or retired employee cannot be called
 const VOICE_ROWS = p => [["Provider", S.vocab.voice_providers[p.voice.provider]], ["Voice", p.voice.voice || "Automatic"], ["Language", p.voice.language], ["Speed", `${p.voice.speed}×`],
   ["Tone", S.vocab.voice_tones[p.voice.tone]], ["Style", S.vocab.voice_styles[p.voice.style]]];
 const voiceHtml = p => `<h3>Voice</h3><dl class="facts">${VOICE_ROWS(p).map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join("")}</dl>
@@ -61,7 +62,7 @@ function render(p, memory, onboarding) {
     <div class="phero">${avatar(p.id, "xl", false)}
       <div><h2>${esc(p.name)}</h2><p class="muted">${esc(p.job_title)}</p>
         <div class="chips"><span class="pill">${esc(p.rank)}</span><span class="pill">${esc(p.employee_type)}</span><span class="pill ps-${esc(p.status)}">${esc(p.status_label)}</span></div></div></div>
-    ${admin && p.origin !== "external" || canPromote(p) || canCall(p) ? `<div class="acts">${canCall(p) ? `<button class="btn" type="button" id="pVoiceCall">Voice Call</button>` : ""}${admin && p.origin !== "external" ? `<button class="btn quiet" type="button" id="pEdit">Edit Profile</button>
+    ${admin && p.origin !== "external" || canPromote(p) || canCall(p) ? `<div class="acts">${canCall(p) && inConversations(p) ? `<button class="btn" type="button" id="pVoiceCall">Voice Call</button>` : ""}${admin && p.origin !== "external" ? `<button class="btn quiet" type="button" id="pEdit">Edit Profile</button>
       <button class="btn quiet" type="button" id="pPic">Change Picture</button>${p.picture ? `<button class="btn quiet" type="button" id="pNoPic">Remove Picture</button>` : ""}
       <input type="file" id="pFile" accept="image/png,image/jpeg,image/webp" hidden>` : ""}${canPromote(p) ? `<button class="btn" type="button" id="pPromote">Promote</button>` : ""}</div>` : ""}
     ${p.summary ? `<p class="psum">${esc(p.summary)}</p>` : ""}

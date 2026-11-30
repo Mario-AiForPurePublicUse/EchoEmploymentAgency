@@ -1,6 +1,35 @@
 {
   "entries": [
     {
+      "version": "4.0.0",
+      "date": "2026-11-29",
+      "title": "The workforce infrastructure: employees, models, devices, durable work, products and notifications",
+      "items": [
+        "Employees have a permanent identity, a lifecycle (Draft to Retired) that only a person moves, a configuration history, versioned harnesses and a default-deny tool list that code enforces. A New Employee wizard saves a Draft that cannot do anything. Nobody is activated: activation is switched off because no model is connected.",
+        "Messages and meeting speech are routed to the one employee addressed. A mention is not an address, a follow-up keeps the addressee, an ambiguous name asks, and group requests are answered in turn. The speaking floor has leases, expiry, disconnection recovery and revoked access.",
+        "Work is durable: atomic claiming, leases, heartbeats, checkpoints, bounded retries that keep their real failure, uncertain outcomes that a person reconciles, approvals bound to the exact action, delegation with depth, fan-out, loop and budget limits, and separate voice, text and execution controls with an emergency stop.",
+        "A model registry (including the NAS inventory you reported, recorded without reading the NAS), a computing resource registry, a capability-based scheduler, provider adapters with a deterministic test provider, and device pairing with single-use codes, approval, scoped revocable credentials and a device bridge protocol. Tested with simulated devices only.",
+        "Products have their own tab. AiNanBan is the first, with Overview, Development, Support, Releases and Settings. Status facts say where they came from and go stale; nothing is invented. Support tickets are routed by mailbox, unplaced ones wait for you, acknowledgments are sent once from a per-product template, and a feature is released only against a distributed release with evidence.",
+        "Administration shows employees, computers, models, providers, jobs, products, approvals, usage, backups, health and security records. Notifications come in a bell with per-kind, urgency and quiet-hours settings. Knowledge has provenance, review, versions and search; what an employee writes is only a proposal until you approve it.",
+        "Checked backups, restore checks and health checks work from the launcher and the worker. Echo can be installed as an app over HTTPS: manifest, icons, offline notice and a service worker that keeps only static files.",
+        "Database version 4 upgrades version 3 in place without changing any existing row."
+      ]
+    },
+    {
+      "version": "3.1.0",
+      "date": "2026-11-28",
+      "title": "One file to double-click on a Mac or a Windows PC",
+      "items": [
+        "Double-click Echo.command on a Mac or Echo.bat on Windows. The first time it makes its private Python environment, asks you to choose Krish's password, starts Echo and opens it in your browser. After that it just starts and opens. If Echo is already running, it only opens the browser.",
+        "The old setup, start and set-password scripts are gone; the same things are options of the one launcher, for example Echo.bat set-password krish.",
+        "Stopping with Ctrl+C now lets Echo close its database and background worker before it exits.",
+        "A .env file saved by Windows Notepad (with its UTF-8 marker) is read correctly, and a database path in ECHO_DB that is not absolute is read from the Echo folder, so the launcher and the server always open the same file.",
+        "If Echo cannot start because of a real error, such as a database made by another version, the launcher now shows that error instead of asking for a password.",
+        "The tests run on Windows and on macOS in GitHub on every push.",
+        "A written audit of what differs between Windows and Mac, and of what an app store release would still need, is in docs/audits."
+      ]
+    },
+    {
       "version": "3.0.0",
       "date": "2026-11-27",
       "title": "Chat rooms, voice meetings, support, usage and a linked AiNanban",

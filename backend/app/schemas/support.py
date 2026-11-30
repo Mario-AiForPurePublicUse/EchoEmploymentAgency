@@ -61,6 +61,7 @@ class StageIn(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
     to: str = Field(min_length=1, max_length=40)
     note: str = Field(default="", max_length=300)
+    release_id: Optional[int] = None
 
 
 class ConsentIn(BaseModel):

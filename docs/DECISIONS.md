@@ -2,6 +2,30 @@
 
 Dated records of what was decided and why. Newest first.
 
+## 2026-11-29 · v4.0.0: build the workforce infrastructure, activate nobody
+
+**Decision.** Add what a workforce needs to be connected safely later, and keep every real connection off: employee lifecycle and harnesses, a model registry, a computing resource registry with device pairing, durable jobs and delegation, a scheduler, provider adapters with only a deterministic test provider, a product framework with AiNanBan first, support routing and acknowledgments, notifications, administration, checked backups and an installable app. No employee was created or activated, no model called, nothing sent, no account connected, no device paired, the NAS not read.
+
+**Why these shapes.**
+- *One database, no broker.* Jobs, leases and queues are SQLite tables claimed in one write transaction. The load is a handful of employees; a broker or a second database would add a failure mode and an install step with no measured need.
+- *Lifecycle and availability are separate.* An owner's decision (Approved) and whether someone can answer now (Offline) change for different reasons. Existing agents migrate as Approved, because nothing runs them.
+- *Activation is a flag that is off.* The brief asks for the activation path to exist but not to be used. A switch that tests turn on keeps the path honest without a second code path.
+- *Permissions in code.* Tools are default-deny and read from the database; prompts cannot widen them. Approvals bind to the exact target and parameters so one approval cannot be reused for something else.
+- *The router replaces name-anywhere waking.* A mention is not an address. Three expectations of the old coordinator tests changed deliberately.
+- *Products are filtered views.* One task, ticket and knowledge table with a product id. Separate tables per product would have made cross-product planning impossible and duplicated every fix.
+- *Facts carry their source.* A status without a source, a time and a verification would be a number nobody can trust, so Echo shows "Not recorded" instead.
+- *One new nav entry, Administration.* Fifteen more sections in Settings would have buried the account settings. Everything else extends an existing screen.
+- *One shared form dialog (`forms.js`).* Eleven screens ask for a few facts; one helper keeps them identical and short.
+- *Unslop reviewed, not installed.* It redesigns by default, can generate images and runs browser tooling, which conflicts with a fixed identity; it needs the owner's approval and a constraining brief ([ui-and-unslop.md](design/ui-and-unslop.md)).
+
+Cost of this: about thirty new tables and a larger Python surface to maintain. The alternative was a smaller change that left every one of these as prose.
+
+## 2026-11-28 · v3.1.0: two files to double-click, one launcher behind them
+
+**Decision.** `Echo.command` (Mac) and `Echo.bat` (Windows) sit in the repository root. Each finds a Python 3.11 or newer and calls `scripts/echo.py`, which does everything else. The six `.sh` and `.cmd` wrappers in `scripts/` are removed. With no command, the launcher sets up what is missing, asks for the first password, starts Echo and opens the browser. `start` without `--open` stays for startup tasks. A GitHub Actions workflow runs the tests on Windows and macOS.
+
+**Why.** A single file name cannot be double-clicked on both systems: Windows runs `.bat` and a Mac runs `.command`. Two thin files and one program keeps the logic in one place and the system differences to a line each. The workflow is the only way to run the tests on Windows without a Windows PC.
+
 ## 2026-11-27 · v3.0.0: AiNanban is linked for customer support and feedback only
 
 **Decision.** AiNanban appears under Organization as an *external agent*. Its link to Echo covers customer support and feedback: registration, support tickets, feature requests, replies and status updates back to the app, a connection check, and a read-only feed of the audit for its own tickets. It does not delegate tasks, relay approvals, share a chat thread or upload activity. Echo's voice and meeting features are independent of AiNanban.
@@ -62,7 +86,7 @@ Dated records of what was decided and why. Newest first.
 
 **Decision.** Passwords are PBKDF2-SHA256 with 600,000 iterations and a salt. A sign-in creates a row in `sessions` holding the SHA-256 of a random token; the browser keeps the token in an HttpOnly, SameSite=Strict cookie (Secure on https). Ending a session deletes the row, so it stops working immediately. Five wrong tries in 60 seconds slow further tries. An account with no password cannot sign in.
 
-**Why.** Sessions that live on the server can be listed and ended, which a signed cookie alone cannot do. Passwords are set with `scripts/set-password` so none is ever in a file or the repository.
+**Why.** Sessions that live on the server can be listed and ended, which a signed cookie alone cannot do. Passwords are set with the launcher's set-password command so none is ever in a file or the repository.
 
 ## 2026-11-27 · Reach it over Tailscale only, and refuse to start without a password
 
@@ -102,7 +126,7 @@ Dated records of what was decided and why. Newest first.
 
 ## 2026-11-27 · One launcher for macOS and Windows
 
-**Decision.** `scripts/echo.py` does setup, start, set-password and accounts. The `.sh` and `.cmd` files only call it. `.gitattributes` keeps `.sh` as LF and `.cmd` as CRLF.
+**Decision.** `scripts/echo.py` does setup, start, set-password and accounts. (Since 3.1.0 two files in the repository root, `Echo.command` and `Echo.bat`, call it; `.gitattributes` keeps `.sh` and `.command` as LF and `.cmd` and `.bat` as CRLF.)
 
 **Why.** The interface is developed on a Mac and hosted on a Windows PC, so there is one set of logic to keep correct.
 

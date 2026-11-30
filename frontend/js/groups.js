@@ -1,5 +1,5 @@
 import { api } from "./api.js";
-import { S, avatar, fullName } from "./state.js";
+import { S, avatar, fullName, inConversations } from "./state.js";
 import { $, $$, esc, newKey, toast } from "./util.js";
 import { closeDialog, confirmDialog, openDialog } from "./dialog.js";
 
@@ -8,7 +8,7 @@ const enc = encodeURIComponent;
 
 /* Start a group chat: a name, and who is in it. Up to 10 people, counting you. */
 export function newGroupDialog(onCreated) {
-  const others = S.people.filter(p => p.id !== S.me && p.origin !== "external");
+  const others = S.people.filter(p => p.id !== S.me && inConversations(p));
   const card = openDialog(`<form id="ngForm"><div class="top"><div><h2>New Group Chat</h2><div class="sub">A private conversation for you and up to ${MAX - 1} others. Everything said in it is kept.</div></div>
       <button class="x" type="button" id="ngX" aria-label="Close">×</button></div>
     <label class="field">Name<input id="ngName" maxlength="60" required placeholder="Launch plan"></label>
@@ -36,7 +36,7 @@ export function newGroupDialog(onCreated) {
 
 /* Who is in a group chat, adding more people, and archiving it. */
 export function membersDialog(ch, onChanged) {
-  const free = S.people.filter(p => !ch.members.includes(p.id) && p.origin !== "external"), full = ch.members.length >= MAX;
+  const free = S.people.filter(p => !ch.members.includes(p.id) && inConversations(p)), full = ch.members.length >= MAX;
   const card = openDialog(`<div class="top"><div><h2>${esc(ch.name)}</h2><div class="sub">${ch.members.length} of ${MAX} people${ch.archived ? " · Archived: it can be read but not written in" : ""}</div></div>
       <button class="x" type="button" id="mmX" aria-label="Close">×</button></div>
     <ul class="plist roomy">${ch.members.map(id => `<li>${avatar(id, "", true)}<span class="who"><b>${esc(fullName(id))}</b><small>${esc(S.byId.get(id)?.job_title || "")}</small></span></li>`).join("")}</ul>

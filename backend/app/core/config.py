@@ -4,11 +4,22 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]            # the repository root
 DATA_DIR = ROOT / "data"
-DB_PATH = Path(os.environ.get("ECHO_DB") or DATA_DIR / "echo.sqlite3")
+
+
+def _database_file() -> Path:
+    """ECHO_DB may be relative. It is read from the repository root, so the launcher, the server and the account commands always open the same file."""
+    given = os.environ.get("ECHO_DB")
+    if not given:
+        return DATA_DIR / "echo.sqlite3"
+    path = Path(given)
+    return path if path.is_absolute() else ROOT / path
+
+
+DB_PATH = _database_file()
 FRONTEND_DIR = ROOT / "frontend"
 CHANGELOG_PATH = ROOT / "docs" / "changelog.json"
 
-SCHEMA_VERSION = 3      # raised whenever the tables change in a way an older database cannot follow
+SCHEMA_VERSION = 4      # raised whenever the tables change in a way an older database cannot follow
 MANAGER = "claude-krish"
 OWNER = "krish"
 
@@ -49,3 +60,35 @@ def transcript_days() -> int:
         return max(1, int(os.environ.get("ECHO_TRANSCRIPT_DAYS", "30")))
     except ValueError:
         return 30
+
+
+APP_VERSION_FALLBACK = "0.0.0"
+API_COMPAT = "1"           # raised only when an existing endpoint changes in a way an older screen or device cannot follow
+
+
+def activation_enabled() -> bool:
+    """Whether an employee may be moved to Active. Off in this release: no model is connected, so nothing may be activated. ECHO_ALLOW_ACTIVATION=1 turns it on for tests."""
+    return os.environ.get("ECHO_ALLOW_ACTIVATION", "0") == "1"
+
+
+def backup_dir() -> Path:
+    given = os.environ.get("ECHO_BACKUP_DIR")
+    if not given:
+        return DATA_DIR / "backups"
+    path = Path(given)
+    return path if path.is_absolute() else ROOT / path
+
+
+def backup_hours() -> int:
+    """How often the worker takes a backup. 0 turns scheduled backups off."""
+    try:
+        return max(0, int(os.environ.get("ECHO_BACKUP_HOURS", "24")))
+    except ValueError:
+        return 24
+
+
+def backup_keep() -> int:
+    try:
+        return max(1, int(os.environ.get("ECHO_BACKUP_KEEP", "14")))
+    except ValueError:
+        return 14

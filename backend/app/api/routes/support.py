@@ -76,7 +76,7 @@ def analysis(tid: int, body: AnalysisIn, user: dict = Depends(current_user)):
 @router.post("/support/tickets/{tid}/stage", dependencies=[Depends(requires("support", SUPPORT))])
 def stage(tid: int, body: StageIn, user: dict = Depends(current_user)):
     with connect() as con:
-        return ticket_service.advance(con, tid, body.to, user["person_id"], body.note)
+        return ticket_service.advance(con, tid, body.to, user["person_id"], body.note, body.release_id)
 
 
 @router.post("/support/poll", dependencies=[Depends(requires("support", SUPPORT))])

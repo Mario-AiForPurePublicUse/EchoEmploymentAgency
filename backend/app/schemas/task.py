@@ -15,6 +15,12 @@ class TaskIn(BaseModel):
     owner_id: Optional[str] = None
     reviewer_id: Optional[str] = None
     parent_id: Optional[int] = None
+    product_id: Optional[str] = Field(default=None, max_length=40)
+    project_id: Optional[int] = None
+    milestone_id: Optional[int] = None
+    objective_id: Optional[int] = None
+    due_at: Optional[str] = Field(default=None, max_length=20, pattern=r"^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}:\d{2}Z)?$")
+    acceptance: str = Field(default="", max_length=2000)
 
 
 class TaskPatch(BaseModel):
@@ -28,6 +34,12 @@ class TaskPatch(BaseModel):
     owner_id: Optional[str] = None
     reviewer_id: Optional[str] = None
     blocker: Optional[str] = Field(default=None, max_length=500)
+    product_id: Optional[str] = Field(default=None, max_length=40)
+    project_id: Optional[int] = None
+    milestone_id: Optional[int] = None
+    objective_id: Optional[int] = None
+    due_at: Optional[str] = Field(default=None, max_length=20, pattern=r"^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}:\d{2}Z)?$")
+    acceptance: Optional[str] = Field(default=None, max_length=2000)
 
 
 class CommentIn(BaseModel):

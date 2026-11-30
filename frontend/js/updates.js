@@ -11,7 +11,9 @@ export async function mount(host) {
     <div id="uList"></div></section>`;
   let log;
   try { log = await api("/changelog"); } catch (err) { $("#uList", host).innerHTML = `<p class="empty">${esc(err.message)}</p>`; return { destroy() {} }; }
-  $("#uLede", host).textContent = `You are on version ${log.version}.`;
+  let build = "";
+  try { const v = await api("/version"); build = ` Build ${v.build}, database version ${v.schema_version}, API compatibility ${v.api_compat}.`; } catch (_) { /* the version is still shown */ }
+  $("#uLede", host).textContent = `You are on version ${log.version}.${build} This is Echo's own history. Each product's releases are in its own tab.`;
   $("#uList", host).innerHTML = log.entries.map((e, i) => {
     const saved = store.get("update." + e.version), open = saved === null ? i === 0 : saved === "1";
     return `<details class="rel" id="u-${esc(e.version)}" ${open ? "open" : ""}><summary><span class="ver">v${esc(e.version)}</span><span class="rt">${esc(e.title)}</span>

@@ -14,6 +14,7 @@ A failure is reported with the stage it happened at, the provider's HTTP status 
 import base64
 import json
 import os
+import re
 import time
 import urllib.error
 import urllib.parse
@@ -139,6 +140,8 @@ class GmailConnector:
             raw = self._call("read", "GET", f"/messages/{mid}?format=full")
             if int(raw.get("internalDate", 0)) > cursor:
                 found.append(_parse(raw))
+        for m in found:
+            m["mailbox"] = config.support_address()        # the mailbox these credentials were checked to belong to. The To header is the sender's claim and is not used to route
         found.sort(key=lambda m: m["internal"])
         return found, max([cursor] + [m["internal"] for m in found])
 
@@ -173,6 +176,8 @@ def _parse(raw: dict) -> dict:
     millis = int(raw.get("internalDate", 0))
     return {"message_id": headers.get("message-id", f"gmail:{raw['id']}").strip(), "thread_id": raw.get("threadId", ""), "in_reply_to": headers.get("in-reply-to", "").strip(),
             "references": headers.get("references", "").split(), "from_addr": parseaddr(headers.get("from", ""))[1].lower(), "to_addr": parseaddr(headers.get("to", ""))[1].lower(),
+            "auto": bool(headers.get("auto-submitted", "no").lower() != "no" or headers.get("precedence", "").lower() in ("bulk", "junk", "list", "auto_reply")),
+            "authenticated": bool(re.search(r"\b(dmarc|dkim|spf)=pass\b", headers.get("authentication-results", ""), re.I)),
             "subject": headers.get("subject", ""), "body": _text(raw.get("payload", {})) or raw.get("snippet", ""),
             "at": datetime.fromtimestamp(millis / 1000, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "internal": millis}
 

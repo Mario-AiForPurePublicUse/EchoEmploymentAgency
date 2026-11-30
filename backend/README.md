@@ -4,7 +4,7 @@ FastAPI on SQLite. It serves the interface, the browser API (cookie sign-in), th
 
 ```
 app/main.py              starts the app, the sign-in gate, plain-English error answers, serves frontend/
-app/cli.py               accounts, set-password, has-passwords (used by scripts/echo.py)
+app/cli.py               accounts, set-password, has-passwords (used by scripts/echo.py, which Echo.command and Echo.bat start)
 app/background.py        the worker: reads the support mailbox, sends approved replies, removes expired transcripts
 app/api/deps.py          who is signed in, what a route requires, the Idempotency-Key
 app/api/routes/          session, people, chat, calls, meetings, tasks, approvals, memory, home, usage, announcements, autopilot, models, assistants, support, ext_v1, changelog, health
@@ -35,7 +35,7 @@ The database is `data/echo.sqlite3`, created on first start. Settings are listed
 ## Run and test
 
 ```bash
-scripts/start.sh                                                                # Windows: scripts\start.cmd
+./Echo.command                                                                  # Windows: Echo.bat
 .venv/bin/python -m unittest discover -s tests/integration                      # Windows: .venv\Scripts\python.exe
 .venv/bin/python -m unittest discover -s tests/unit -p 'test_coordinator.py'
 ```

@@ -8,8 +8,10 @@ export async function api(path, { method = "GET", body, key } = {}) {
   try {
     res = await fetch("/api" + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
   } catch (err) {
+    window.dispatchEvent(new Event("echo:offline"));
     throw new Error(`Cannot reach the Echo server (${err.message}). Is it still running?`);
   }
+  window.dispatchEvent(new Event("echo:online"));
   let data = null;
   try { data = await res.json(); } catch (_) { /* an empty answer is fine */ }
   if (res.status === 401 && path !== "/login") window.dispatchEvent(new Event("echo:signedout"));   // the session ended

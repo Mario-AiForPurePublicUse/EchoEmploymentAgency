@@ -1,5 +1,6 @@
-# Shell scripts must keep Unix line endings, and Windows batch files must keep Windows ones, whatever the system that checks them out.
+# A Mac runs Echo.command and a shell script only with Unix line endings; Windows runs Echo.bat only with Windows ones. Whatever the system that checks them out.
 *.sh text eol=lf
+*.command text eol=lf
 *.cmd text eol=crlf
 *.bat text eol=crlf
 *.ps1 text eol=crlf

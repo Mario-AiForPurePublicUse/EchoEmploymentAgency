@@ -562,7 +562,15 @@ class Features(unittest.TestCase):
         early = stage("released")
         self.assertEqual((early.status_code, "separate person's approval" in early.json()["detail"]), (403, True))
         self.assertEqual(self.decide(tid, "release_to_production")["approval_class"], "production_release")
-        self.assertEqual(stage("released").json()["feature_stage"], "released")
+        no_release = stage("released")                                                            # approved to release, but nothing shows it reached anyone
+        self.assertEqual((no_release.status_code, "recorded as distributed" in no_release.json()["detail"]), (422, True))
+        rel = krish.post("/api/products/ainanban/releases", json={"version": "1.0.0", "build": "7", "test_status": "passing", "notes": "First release."}).json()
+        ask = krish.post(f"/api/releases/{rel['id']}/request-approval").json()
+        krish.post(f"/api/approvals/{ask['approval_id']}/decision", json={"decision": "approve", "note": "Reviewed."}, headers=key())
+        dist = krish.post(f"/api/releases/{rel['id']}/distributed", json={"evidence": "App Store page shows build 7, checked by hand."})
+        self.assertEqual(dist.json()["distribution"], "distributed")
+        released = krish.post(f"/api/support/tickets/{tid}/stage", json={"to": "released", "note": "", "release_id": rel["id"]})
+        self.assertEqual((released.status_code, released.json()["feature_stage"], released.json()["release_id"]), (200, "released", rel["id"]))
         self.assertEqual([r["action"] for r in con_approvals(tid)], ["start_feature_development", "release_to_production"])          # two separate approvals, each used once
         self.assertTrue(all(r["consumed_at"] for r in con_approvals(tid)))
         told = [(e["type"], e["data"]["feature_stage"], e["data"]["public_status"]) for e in ext.get(f"{BASE}/events").json()["data"]["events"] if e["ref"] == t["id"] and e["type"] == "feature.status"]

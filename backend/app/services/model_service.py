@@ -6,18 +6,24 @@ from app.core.errors import Conflict, Invalid, NotFound
 from app.services import activity_service
 
 
+def _registry_ok(con: sqlite3.Connection, model_id: str) -> bool:
+    """A local model can be chosen only when the model registry has approved it (and has not since quarantined or retired it)."""
+    row = con.execute("SELECT state FROM model_registry WHERE id=?", (model_id,)).fetchone()
+    return bool(row) and row["state"] in policy.SCHEDULABLE_MODEL_STATES
+
+
 def list_models(con: sqlite3.Connection) -> list[dict]:
     rows = con.execute("SELECT m.*, (SELECT COUNT(*) FROM people p WHERE p.model_id = m.id) AS agents FROM models m ORDER BY m.provider, m.label")
-    return [{**dict(r), "selectable": r["provider"] in policy.SELECTABLE_PROVIDERS} for r in rows]
+    return [{**dict(r), "selectable": r["provider"] in policy.SELECTABLE_PROVIDERS or _registry_ok(con, r["id"])} for r in rows]
 
 
 def check_selectable(con: sqlite3.Connection, model_id: str) -> None:
-    """A model must be in the list and from a provider that can be chosen for an agent."""
+    """A model must be in the list and either from a provider that can be chosen for an agent, or a local model the model registry approved."""
     row = con.execute("SELECT label, provider FROM models WHERE id=?", (model_id,)).fetchone()
     if row is None:
         raise Invalid(f"{model_id} is not in the model list. Add it first.")
-    if row["provider"] not in policy.SELECTABLE_PROVIDERS:
-        raise Invalid(f"{row['label']} cannot be chosen yet. For now only Claude models can be given to an agent; local models on the NAS will be added later.")
+    if row["provider"] not in policy.SELECTABLE_PROVIDERS and not _registry_ok(con, model_id):
+        raise Invalid(f"{row['label']} cannot be chosen yet. For now only Claude models can be given to an agent; local models on the NAS will be added later, once the model registry has approved them.")
 
 
 def add_model(con: sqlite3.Connection, model_id: str, label: str, provider: str, note: str, actor: str) -> dict:

@@ -2,10 +2,13 @@ import { api } from "./api.js";
 import { S, can } from "./state.js";
 import { $, $$, ago, dateTime, enter, esc, notifyChange, skeleton, store, toast } from "./util.js";
 import { confirmDialog } from "./dialog.js";
+import { ask } from "./forms.js";
 
-const VIEWS = [["queue", "Unresolved"], ["waiting", "Waiting on Customer"], ["resolved", "Resolved"], ["all", "All"]];
-const NEXT = { submitted: ["under_analysis"], under_analysis: ["awaiting_human_approval"], approved: ["development"], development: ["testing"], testing: ["awaiting_release_approval", "development"], awaiting_release_approval: ["released", "testing"] };
-const STAGES = ["submitted", "under_analysis", "awaiting_human_approval", "approved", "development", "testing", "awaiting_release_approval", "released"];
+const VIEWS = [["queue", "Unresolved"], ["waiting", "Waiting on Customer"], ["review", "Unplaced"], ["resolved", "Resolved"], ["all", "All"]];
+const NEXT = { submitted: ["under_review", "under_analysis"], under_review: ["under_analysis"], under_analysis: ["awaiting_human_approval"], approved: ["development"], development: ["testing"], testing: ["awaiting_release_approval", "development"], awaiting_release_approval: ["released", "testing"], blocked: ["under_review"], deferred: ["under_review"] };
+const SIDE = ["blocked", "duplicate", "deferred", "cancelled"];
+const OPEN = ["submitted", "under_review", "under_analysis", "awaiting_human_approval", "approved", "development", "testing", "awaiting_release_approval"];
+const STAGES = ["submitted", "under_review", "under_analysis", "awaiting_human_approval", "approved", "development", "testing", "awaiting_release_approval", "released"];
 const GATE = { awaiting_human_approval: "start_feature_development", awaiting_release_approval: "release_to_production" };
 const FROM = { email: "Email", api: "AiNanban" };
 
@@ -46,7 +49,7 @@ export async function mount(host) {
   const tone = t => t.feature_stage ? "st-review" : { open: "st-active", in_progress: "st-active", waiting_on_customer: "st-todo", resolved: "st-completed", closed: "st-cancelled" }[t.status];
   function drawList() {
     $("#tlist", host).innerHTML = tickets.map(t => `<button class="rrow trow" type="button" data-id="${t.id}" aria-current="${t.id === current}"><span class="who"><b>${t.unread ? `<i class="udot" aria-label="Unread"></i>` : ""}${esc(t.subject)}</b>
-        <small>${esc(t.key)} · ${esc(t.category_label)} · ${esc(t.feature_label || t.status_label)} · ${esc(FROM[t.source])}</small><small>${esc(t.preview)}</small></span><span class="when">${esc(ago(t.updated_at))}</span></button>`).join("")
+        <small>${esc(t.key)} · ${esc(S.products.find(p => p.id === t.product_id)?.name || "Unplaced")} · ${esc(t.category_label)} · ${esc(t.feature_label || t.status_label)} · ${esc(FROM[t.source])}</small><small>${esc(t.preview)}</small></span><span class="when">${esc(ago(t.updated_at))}</span></button>`).join("")
       || `<p class="rnone">Nothing here. ${view === "queue" ? "Every ticket has been dealt with." : ""}</p>`;
     $$(".trow", host).forEach(b => b.onclick = () => open(Number(b.dataset.id)));
   }
@@ -77,7 +80,7 @@ export async function mount(host) {
         ${editable ? `<div class="acts"><button class="btn quiet" type="submit">Save Analysis</button></div>` : ""}</form>
       ${gate && admin ? `<div class="note locked gatebox"><b>${esc(gate.action === "release_to_production" ? "A person must approve this release" : "A person must approve this feature before anything is built")}</b>
           <div class="acts"><button class="btn" type="button" data-gate="${gate.id}" data-decision="approve">Approve</button><button class="btn quiet" type="button" data-gate="${gate.id}" data-decision="decline">Decline</button></div></div>` : ""}
-      ${admin && NEXT[t.feature_stage] ? `<div class="acts">${NEXT[t.feature_stage].map(to => `<button class="btn quiet" type="button" data-stage="${to}">Move to ${esc(S.vocab.feature_label[to])}</button>`).join("")}</div>` : ""}
+      ${admin && (NEXT[t.feature_stage] || OPEN.includes(t.feature_stage)) ? `<div class="acts">${(NEXT[t.feature_stage] || []).filter(to => to !== "approved" && to !== "rejected").map(to => `<button class="btn quiet" type="button" data-stage="${to}">Move to ${esc(S.vocab.feature_label[to])}</button>`).join("")}${OPEN.includes(t.feature_stage) ? SIDE.map(to => `<button class="btn quiet" type="button" data-stage="${to}">Mark ${esc(S.vocab.feature_label[to])}</button>`).join("") : ""}</div>` : ""}
     </section>`;
   }
 
@@ -85,6 +88,9 @@ export async function mount(host) {
     $("#tdetail", host).innerHTML = `<div class="tdet"><div class="thead"><div class="grow"><h2>${esc(t.subject)}</h2>
         <div class="small muted">${esc(t.key)} · ${esc(FROM[t.source])} · ${esc(t.requester)} · opened ${esc(ago(t.created_at))}</div></div>
         <button class="rback" id="tBack" type="button" aria-label="Back to the list">‹</button>
+        <label class="inl">Product<select id="tProd" ${admin ? "" : "disabled"}>${t.product_id ? "" : `<option value="">Unplaced</option>`}${S.products.map(p => `<option value="${esc(p.id)}" ${p.id === t.product_id ? "selected" : ""}>${esc(p.name)}</option>`).join("")}</select></label>
+        <label class="inl">Priority<select id="tPri" ${admin ? "" : "disabled"}>${S.vocab.priorities ? "" : ""}${["low", "normal", "high", "critical"].map(x => `<option ${x === t.priority ? "selected" : ""}>${x}</option>`).join("")}</select></label>
+        <label class="inl">Owner<select id="tAsg" ${admin && t.product_id ? "" : "disabled"}><option value="">Nobody</option>${S.people.filter(p => p.origin !== "external" && (p.kind === "human" || ["approved", "active", "paused", "maintenance"].includes(p.lifecycle))).map(p => `<option value="${esc(p.id)}" ${p.id === t.assigned_to ? "selected" : ""}>${esc(p.name)}</option>`).join("")}</select></label>
         <label class="inl">Category<select id="tCat" ${admin ? "" : "disabled"}>${Object.entries(S.vocab.ticket_categories).map(([k, v]) => `<option value="${k}" ${k === t.category ? "selected" : ""}>${esc(v)}</option>`).join("")}</select></label>
         <label class="inl">Status<select id="tStat" ${admin ? "" : "disabled"}>${Object.entries(S.vocab.ticket_status).map(([k, v]) => `<option value="${k}" ${k === t.status ? "selected" : ""}>${esc(v)}</option>`).join("")}</select></label></div>
       <div class="tscroll"><p class="muted small untrusted">Everything below this line from a customer is untrusted text from outside. It is shown as written and never acted on.</p>
@@ -108,7 +114,20 @@ export async function mount(host) {
     });
     $$("[data-discard]", host).forEach(b => b.onclick = () => act(() => api(`/support/messages/${b.dataset.discard}/discard`, { method: "POST" }), "Discarded."));
     $$("[data-retry]", host).forEach(b => b.onclick = () => act(() => api(`/support/messages/${b.dataset.retry}/retry`, { method: "POST" }), "Tried again."));
-    $$("[data-stage]", host).forEach(b => b.onclick = () => act(() => api(`/support/tickets/${t.id}/stage`, { method: "POST", body: { to: b.dataset.stage } }), "Moved."));
+    $$("[data-stage]", host).forEach(b => b.onclick = async () => {
+      let release_id = null;
+      if (b.dataset.stage === "released") {                // a feature is released only against a release that was recorded as distributed, with evidence
+        const done = t.product_id ? (await api(`/products/${t.product_id}/releases`)).items.filter(r => r.distribution === "distributed") : [];
+        if (!done.length) { toast("Record the release as distributed first, in the product's Releases tab. It needs a release approval and evidence that it reached users."); return; }
+        const v = await ask("Which release?", [{ name: "release", label: "Distributed release", type: "select", options: done.map(r => [r.id, `v${r.version} (build ${r.build || "—"}), ${r.released_on}`]) }], { ok: "Mark Released" });
+        if (!v) return;
+        release_id = Number(v.release);
+      }
+      act(() => api(`/support/tickets/${t.id}/stage`, { method: "POST", body: { to: b.dataset.stage, release_id } }), "Moved.");
+    });
+    $("#tProd", host).onchange = e => e.target.value && act(() => api(`/tickets/${t.id}/product`, { method: "POST", body: { product_id: e.target.value } }), "Placed in the product.");
+    $("#tPri", host).onchange = e => act(() => api(`/tickets/${t.id}/priority`, { method: "POST", body: { priority: e.target.value } }));
+    $("#tAsg", host).onchange = e => act(() => api(`/tickets/${t.id}/assign`, { method: "POST", body: { person: e.target.value || null } }), "Assigned.");
     $$("[data-gate]", host).forEach(b => b.onclick = () => act(() => api(`/approvals/${b.dataset.gate}/decision`, { method: "POST", body: { decision: b.dataset.decision, note: "" }, key: crypto.getRandomValues(new Uint8Array(12)).reduce((s, x) => s + x.toString(16).padStart(2, "0"), "") }), "Decision recorded."));
     const an = $("#anForm", host);
     if (an) an.onsubmit = e => { e.preventDefault(); act(() => api(`/support/tickets/${t.id}/analysis`, { method: "PUT", body: { feasibility: $("#anF", host).value, privacy_security: $("#anP", host).value, proposal: $("#anD", host).value } }), "Analysis saved."); };

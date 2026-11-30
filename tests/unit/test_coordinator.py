@@ -39,14 +39,16 @@ class Waking(unittest.TestCase):
 
     def test_the_full_name_or_the_first_name_works_but_a_humans_name_does_not(self):
         c, _ = room()
-        self.assertEqual(kinds(c.hear("krish", "Thanks Claude Krish for that")), [("wake", "claude-krish", "addressed")])
+        self.assertEqual(c.hear("krish", "Thanks Claude Krish for that"), [])                  # gratitude is a statement: it needs no answer
+        self.assertEqual(kinds(c.hear("krish", "Hey Claude Krish")), [("wake", "claude-krish", "addressed")])
         self.assertEqual(kinds(c.hear("krish", "Claude, one more thing")), [("wake", "claude-krish", "addressed")])
         self.assertEqual(c.hear("krish", "Krish will decide that tomorrow"), [])
 
     def test_a_question_to_the_room_wakes_only_the_coordinator(self):
         c, _ = room()
         self.assertEqual(kinds(c.hear("krish", "What do we think about the launch date?")), [("wake", "claude-krish", "coordinator")])
-        self.assertEqual(kinds(c.hear("krish", "Everyone, we should look at risks")), [("wake", "claude-krish", "coordinator")])
+        # A request to everyone is answered by everyone in turn (routing rule 5), the coordinator first, so it is no longer the coordinator alone.
+        self.assertEqual(kinds(c.hear("krish", "Everyone, we should look at risks")), [("wake", "claude-krish", "group"), ("wake", "ana", "group"), ("wake", "bo", "group")])
 
     def test_a_plain_statement_wakes_no_one(self):
         c, _ = room()
@@ -178,7 +180,8 @@ class NoLoops(unittest.TestCase):
         c, _ = room()
         c.hear("krish", "Ana, what do you think?")
         self.assertEqual(kinds(c.propose("ana", "Bo should check the schedule risks first.", c.turn)), [("speak", "ana")])
-        self.assertEqual(kinds(c.hear("ana", "Bo should check the schedule risks first.", human=False)), [("wake", "bo", "addressed_by_agent")])
+        self.assertEqual(kinds(c.hear("ana", "Bo, please check the schedule risks first.", human=False)), [("wake", "bo", "addressed_by_agent")])
+        self.assertEqual(c.hear("ana", "Bo should check the schedule risks first.", human=False), [])          # only speaking to someone wakes them, not talking about them
         c.finished("ana")
         self.assertEqual(kinds(c.propose("bo", "Ana asked me to check; the risks are low overall.", c.turn)), [("speak", "bo")])
         self.assertEqual(kinds(c.hear("bo", "Ana, does that match what you saw?", human=False)), [("wake", "ana", "addressed_by_agent")])

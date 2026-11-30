@@ -200,7 +200,9 @@ class Thinking(unittest.TestCase):
     def test_a_group_with_an_agent_in_it_gets_a_trace_too(self):
         group = krish.post("/api/channels", json={"name": "Trace", "members": ["claude-krish"]}, headers=key()).json()
         cid = group["id"].replace(":", "%3A")
-        krish.post(f"/api/channels/{cid}/messages", json={"text": "hi group"}, headers=key())
+        krish.post(f"/api/channels/{cid}/messages", json={"text": "an update for nobody in particular"}, headers=key())
+        self.assertEqual(krish.get(f"/api/channels/{cid}/thinking").json()["items"], [])           # a statement addressed to no one wakes no one
+        krish.post(f"/api/channels/{cid}/messages", json={"text": "Claude, hi group"}, headers=key())
         self.assertEqual([t["kind"] for t in krish.get(f"/api/channels/{cid}/thinking").json()["items"]], ["received", "waiting"])
 
 

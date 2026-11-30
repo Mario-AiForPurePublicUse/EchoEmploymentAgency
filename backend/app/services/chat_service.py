@@ -11,7 +11,7 @@ import uuid
 
 from app.core.errors import Conflict, Forbidden, Invalid, NotFound
 from app.core.util import join_names, now
-from app.services import activity_service, org_service
+from app.services import activity_service, employee_service, notification_service, org_service
 
 MAX_GROUP = 10
 
@@ -66,7 +66,11 @@ def post(con: sqlite3.Connection, cid: str, sender: str, text: str) -> dict:
         raise Invalid("Only the people in this conversation can write in it.")
     if ch["archived"]:
         raise Invalid("This group chat is archived, so nobody can write in it. Restore it to carry on.")
+    employee_service.require_present(con, sender)       # the text channel is closed to a draft, suspended or retired employee
     cur = con.execute("INSERT INTO messages(channel_id,sender_id,text,at) VALUES(?,?,?,?)", (cid, sender, text, now()))
+    humans = [m for m in ch["members"] if m != sender and org_service.get_person(con, m)["kind"] == "human"]
+    if humans:                                           # one unread notification per conversation, refreshed by each new message
+        notification_service.notify(con, humans, "message", f"New message from {org_service.get_person(con, sender)['name']}", text[:120], subject=("channel", cid), dedupe=f"msg:{cid}", coalesce=True)
     return _message(con.execute("SELECT * FROM messages WHERE id=?", (cur.lastrowid,)).fetchone())
 
 
@@ -79,6 +83,7 @@ def _name(con: sqlite3.Connection, pid: str) -> str:
     person = org_service.get_person(con, pid)
     if person["origin"] == "external":
         raise Invalid(f"{person['name']} is an external assistant. It reaches Echo through the support channel, not through chat rooms.")
+    employee_service.require_present(con, pid)          # a draft, suspended or retired employee cannot be added to a conversation
     return person["name"]
 
 

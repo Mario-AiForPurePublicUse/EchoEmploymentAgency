@@ -41,8 +41,9 @@ class NotConnected:
 
     def on_message(self, con: sqlite3.Connection, conversation_id: str, message: dict) -> None:
         sender = org_service.get_person(con, message["from"])["name"]
+        wanted = message.get("to")                      # routing decided who the message is for; an agent it is not for is not told
         for pid in chat_service.get_channel(con, conversation_id)["members"]:
-            if pid != message["from"] and org_service.get_person(con, pid)["kind"] == "agent":
+            if pid != message["from"] and org_service.get_person(con, pid)["kind"] == "agent" and (wanted is None or pid in wanted):
                 thinking_service.add(con, conversation_id, pid, "received", f"Received a message from {sender}.")
                 thinking_service.add(con, conversation_id, pid, "waiting", "No model is connected, so nothing is thinking about it. The message is saved and waits.")
 

@@ -1,6 +1,6 @@
 # Architecture
 
-Echo Employment Agency is one FastAPI process that serves a plain-JavaScript front end and two APIs on one SQLite file, plus a background worker thread. Version 3.0.0.
+Echo Employment Agency is one FastAPI process that serves a plain-JavaScript front end and two APIs on one SQLite file, plus a background worker thread. Version 4.0.0. The additions of this version are specified in [specs/](specs/): employees and the harness, routing and calls, execution and scheduling, models and devices, products and support, security and data.
 
 ```
 Browser (frontend/) ──HTTP, cookie────────►  api/routes   ──►  services  ──►  db (SQLite)
@@ -77,10 +77,10 @@ Assistant (bearer token), under `/api/ext/v1`: `register`, `token/refresh`, `tok
 
 ## Running on Windows and over Tailscale
 
-`scripts/echo.py` is the one launcher; the `.sh` and `.cmd` files only call it. It picks `.venv/Scripts/python.exe` or `.venv/bin/python`, sets `PYTHONUTF8=1`, reads passwords as UTF-8, and `--host tailscale` binds to the address from `tailscale ip -4`. A non-local host with no password set is refused. `main.py` registers the `.js`, `.css`, `.json` and `.html` MIME types because Windows takes them from its registry, where `.js` is sometimes plain text.
+`scripts/echo.py` is the one launcher. `Echo.command` (Mac) and `Echo.bat` (Windows) in the repository root only find a Python 3.11 or newer and call it; with no command it starts Echo and opens the browser. It picks `.venv/Scripts/python.exe` or `.venv/bin/python` (the one place the two systems differ for good), sets `PYTHONUTF8=1`, reads passwords as UTF-8 and `.env` as UTF-8 with or without a marker, and `--host tailscale` binds to the address from `tailscale ip -4`. It checks `/api/health` first, so a second start only opens the browser, and gives the server time to close its database after Ctrl+C. A relative `ECHO_DB` is read from the repository root, so the launcher, the server and the account commands always open the same file. A non-local host with no password set is refused. `main.py` registers the `.js`, `.css`, `.json` and `.html` MIME types because Windows takes them from its registry, where `.js` is sometimes plain text.
 
 Tailscale decides who can reach the server. The browser API needs a sign-in and the assistant API needs its own token: reaching the server proves nothing. A customer-facing deployment would put a gateway in front of `/api/ext/v1`; the API is versioned and each call is self-contained, so customers never need to join the company's tailnet.
 
-Tailscale binding and sign-in were exercised on a Mac. The Windows paths are covered by unit tests of the path, line-ending and Tailscale-lookup logic, and have not been run on a Windows PC.
+Tailscale binding, sign-in and a first start from a fresh copy were exercised on a Mac. The tests run on Windows and macOS in GitHub Actions ([.github/workflows/tests.yml](../.github/workflows/tests.yml)). `Echo.bat` has not been run on a Windows PC. See [audits/2026-11-28-cross-platform-and-app-store-readiness.md](audits/2026-11-28-cross-platform-and-app-store-readiness.md).
 
 Plain `http://100.x.x.x` is not a secure context: `crypto.randomUUID` is missing (request keys use `getRandomValues`) and the microphone, camera and screen sharing are refused by the browser.

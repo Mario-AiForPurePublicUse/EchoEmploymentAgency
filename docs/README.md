@@ -16,6 +16,13 @@ This directory captures **what is observed**, **what is proposed**, **what is de
 - `architecture/` — agent responsibilities, communications, data flows and network design.
 - `runbooks/` — backup/recovery, deployment and incident response procedures.
 
+## Current documents (version 4.0.0)
+
+- [specs/](specs/): employees and the harness, routing and calls, execution and scheduling, models and devices, products and support, security and data.
+- [runbooks/backup-recovery.md](runbooks/backup-recovery.md), [design/ui-and-unslop.md](design/ui-and-unslop.md), [architecture/voice.md](architecture/voice.md), [integrations/](integrations/).
+- [audits/](audits/): the cross-platform and app store audit, and the workforce infrastructure audit.
+- [DECISIONS.md](DECISIONS.md), [changelog.json](changelog.json) (the Update Log).
+
 ## Documentation standard
 
 Include status, last verified date, author, affected components and evidence links where available. For architecture notes, label each statement as **Existing / Proposed / Unknown**. Make operational commands copyable and review changes through Git.

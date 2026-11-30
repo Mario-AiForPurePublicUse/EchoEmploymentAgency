@@ -14,7 +14,7 @@ from app import intelligence
 from app.core import policy
 from app.core.errors import Conflict, Forbidden, Invalid, NotFound
 from app.core.util import now, seconds_since
-from app.services import activity_service, chat_service, org_service
+from app.services import activity_service, chat_service, org_service, employee_service
 
 STALE_SECONDS = 30        # a person who has not checked in for this long has closed the page, so they are no longer in the call
 STATES = ("invited", "joined", "left", "declined")
@@ -187,6 +187,7 @@ def invite(con: sqlite3.Connection, call_id: int, me: str, person: str) -> dict:
     who = org_service.get_person(con, person)
     if who["kind"] != "agent" or who["origin"] != "internal":
         raise Invalid("Only Echo's own AI agents can be invited to a call for now. A person without an account, or an external assistant, cannot join one.")
+    employee_service.require_present(con, person)          # a draft, suspended or retired employee cannot be invited
     existing = con.execute("SELECT state FROM call_participants WHERE call_id=? AND person_id=?", (call_id, person)).fetchone()
     inside = con.execute("SELECT COUNT(*) FROM call_participants WHERE call_id=? AND state IN ('invited','joined')", (call_id,)).fetchone()[0]
     if inside >= policy.MAX_MEETING_PEOPLE and not (existing and existing["state"] in ("invited", "joined")):
@@ -212,6 +213,8 @@ def agent_state(con: sqlite3.Connection, call_id: int, person: str, state: str) 
     mine = con.execute("SELECT state FROM call_participants WHERE call_id=? AND person_id=?", (call_id, person)).fetchone()
     if mine is None:
         raise Invalid("That agent was not invited to this call.")
+    if state == "joined":
+        employee_service.require_present(con, person)
     stamp = now()
     if state == "joined":
         con.execute("UPDATE call_participants SET state='joined', joined_at=?, left_at=NULL WHERE call_id=? AND person_id=?", (stamp, call_id, person))

@@ -21,7 +21,7 @@ TOUCH_MINUTES = 1         # how often "last active" is refreshed
 TRIES = 5                 # wrong passwords allowed from one address...
 WINDOW = 60               # ...in this many seconds
 
-DAMAGED = "The saved password for this account is damaged. Set it again with the set-password script."
+DAMAGED = "The saved password for this account is damaged. Set it again: run Echo.command (Mac) or Echo.bat (Windows) with the argument set-password."
 
 
 def hash_password(password: str) -> str:

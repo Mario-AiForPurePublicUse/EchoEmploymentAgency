@@ -32,7 +32,7 @@ def login(body: LoginIn, request: Request, response: Response):
     with connect() as con:
         row = account_service.find(con, body.login)
         if row is not None and not row["password_hash"]:
-            raise Invalid("No password has been set for this account yet. Run the set-password script on the computer that runs Echo Employment Agency.")
+            raise Invalid("No password has been set for this account yet. On the computer that runs Echo Employment Agency, run Echo.command (Mac) or Echo.bat (Windows) with the argument set-password.")
         if row is None or not auth.check_password(row["password_hash"], body.password):
             auth.record_failure(address)
             activity_service.record(con, "system", "sign_in_failed", "account", body.login.strip().lower()[:80], f"A sign-in failed from {address}.")

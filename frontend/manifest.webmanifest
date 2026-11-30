@@ -1,0 +1,16 @@
+{
+  "name": "Echo Employment Agency",
+  "short_name": "Echo",
+  "description": "The private workplace for Krish and the company's employees, products and customers' support.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0E3A36",
+  "theme_color": "#0E3A36",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

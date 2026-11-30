@@ -1,6 +1,6 @@
 # Echo Employment Agency
 
-![Version](https://img.shields.io/badge/version-3.0.0-0B5D52)
+![Version](https://img.shields.io/badge/version-4.0.0-0B5D52)
 ![Python](https://img.shields.io/badge/python-3.11%2B-3776AB)
 ![FastAPI](https://img.shields.io/badge/FastAPI-009688)
 ![SQLite](https://img.shields.io/badge/SQLite-003B57)
@@ -61,10 +61,16 @@ Everything is kept: conversations, memory, decisions, meetings and logs. Anythin
 | Support tickets, feature lifecycle, background worker | **Implemented** and tested |
 | AiNanban API (support and feedback) | **Implemented and tested** with requests that stand in for the app. The iPhone app does not call it yet. |
 | Support mailbox `support@aiforpurepublicuse.ai` | **Connector written, not connected.** Needs credentials; tested only against a fake transport. |
+| Employee lifecycle, harnesses, default-deny tools, New Employee wizard | **Implemented and tested.** Nobody is activated: activation is switched off. |
+| Message and meeting routing, speaking floor, three channels per employee | **Implemented and tested** by simulation. No real audio or model. |
+| Durable jobs, delegation, scheduler, provider adapters | **Implemented and tested** with deterministic workers and a mock provider. No real model ran. |
+| Model registry, computing resources, device pairing and bridge protocol | **Implemented and tested** with simulated devices. The NAS was not read; no device was paired. |
+| Products (AiNanBan first), status records, audits, releases, acknowledgments | **Implemented and tested.** No live account, store or mailbox is connected. |
+| Administration, notifications, checked backups, health, installable app | **Implemented and tested.** The app installs only over HTTPS; not tried. |
 | Every agent's intelligence | **Placeholder.** Messages are saved and wait; nothing answers, no agent joins a call, Autopilot starts no work. Real usage is zero. |
 | Role and level permissions | **Created, not described yet** (only Administrator and Super User promotion are defined) |
 | Local models on a NAS, local speech recognition and voices, LiveKit group audio | **Not built.** Evaluated in [docs/architecture/voice.md](docs/architecture/voice.md). |
-| Windows hosting | Logic unit-tested. **Not run on a Windows PC.** |
+| Windows and Mac | One launcher for both, double-clicked as `Echo.bat` or `Echo.command`. Run on a Mac, including a fresh first start. The tests are set to run on Windows and macOS in GitHub Actions on every push. **`Echo.bat` has not been run on a Windows PC.** |
 
 Sample content (tasks, messages, usage) fills a new database until you start with `ECHO_SAMPLE=0`.
 
@@ -72,7 +78,7 @@ Sample content (tasks, messages, usage) fills a new database until you start wit
 
 ### Prerequisites
 
-- Python 3.11 or newer
+- Python 3.11 or newer on a Mac or a Windows PC ([python.org/downloads](https://www.python.org/downloads/); on Windows tick "Add python.exe to PATH")
 - Chrome or Safari for voice calls (they provide speech recognition)
 - Optional: [Tailscale](https://tailscale.com) to reach Echo from other devices
 
@@ -82,18 +88,26 @@ No database server and no front-end build are needed.
 
 ```bash
 git clone https://github.com/Mario-AiForPurePublicUse/EchoEmploymentAgency.git
-cd EchoEmploymentAgency
-scripts/setup.sh                 # once: creates .venv/ and installs the requirements
-scripts/set-password.sh krish    # once: choose Krish's password (stored only as a salted hash)
-scripts/start.sh                 # then open http://127.0.0.1:8770
 ```
 
-On Windows (Command Prompt or PowerShell):
+Then double-click the file for your system in the repository folder:
 
-```bat
-scripts\setup.cmd
-scripts\set-password.cmd krish
-scripts\start.cmd
+| System | Double-click | Or from a terminal |
+| --- | --- | --- |
+| Mac | `Echo.command` | `./Echo.command` |
+| Windows | `Echo.bat` | `Echo.bat` |
+
+Both do the same thing, through the one launcher `scripts/echo.py`. The first time, it makes the private Python environment (`.venv`, needs an internet connection), asks you to choose Krish's password (stored only as a salted hash), starts Echo and opens it in your browser at http://127.0.0.1:8770. Later starts skip straight to opening it. If Echo is already running, it only opens the browser. Stop it with Ctrl+C or by closing the window; Windows may then ask "Terminate batch job (Y/N)?", answer Y.
+
+A Mac may refuse to open `Echo.command` after a download as a zip ("unidentified developer"); right-click it, choose Open, then Open. If it says it has no permission, run `chmod +x Echo.command` once. A clone made with git keeps the permission.
+
+The same launcher takes options. Put them after the file name:
+
+```bash
+./Echo.command set-password krish        # change a password (Windows: Echo.bat set-password krish)
+./Echo.command accounts                  # list the accounts and who has a password
+./Echo.command start --port 9000         # another port; add --open to open the browser
+./Echo.command setup                     # only make the private Python environment
 ```
 
 Sign in as `krish` with the password you chose. The first start creates `data/echo.sqlite3`.
@@ -103,7 +117,7 @@ The microphone, camera and screen sharing need `http://127.0.0.1:8770` on the co
 ### Reach it from other devices over Tailscale
 
 ```bash
-scripts/start.sh --host tailscale        # Windows: scripts\start.cmd --host tailscale
+./Echo.command start --host tailscale        # Windows: Echo.bat start --host tailscale
 ```
 
 It listens on this computer's Tailscale address only, never the Wi-Fi or LAN address, and refuses to start on a non-local address until a password exists. On Windows, allow the port for the Tailscale range only (administrator PowerShell, once):
@@ -195,19 +209,19 @@ Report a vulnerability privately to the maintainers. Do not open a public issue 
 ## Testing
 
 ```bash
-.venv/bin/python -m unittest discover -s tests/integration                    # API, sign-in, rooms, meetings, support, AiNanban, upgrade
-.venv/bin/python -m unittest discover -s tests/unit -p 'test_coordinator.py'  # the conversation coordinator, by simulation
-.venv/bin/python -m unittest discover -s tests/unit -p 'test_launcher.py'     # paths, line endings, Tailscale lookup
+.venv/bin/python -m unittest discover -s tests/integration   # API, sign-in, rooms, meetings, support, AiNanban, workforce, products, operations, front end files, upgrade
+.venv/bin/python -m unittest discover -s tests/unit          # routing, the speaking floor, provider contract, the coordinator, the launcher
 ```
 
-On Windows the interpreter is `.venv\Scripts\python.exe`. Tests use scratch databases and never touch `data/`. Real audio, a real mailbox and a real iPhone are not part of them.
+On Windows the interpreter is `.venv\Scripts\python.exe`. [The workflow](.github/workflows/tests.yml) runs all three commands on Windows and macOS, Python 3.11 and 3.13, on every push. Tests use scratch databases and never touch `data/`. Real audio, a real mailbox and a real iPhone are not part of them.
 
 ## Project structure
 
 ```
 frontend/            the interface (index.html, css/, js/)
 backend/app/         api/, services/, voice/, connectors/, intelligence/, db/, core/, schemas/, background.py, main.py
-scripts/             echo.py (the launcher) and the setup, start, set-password wrappers (.sh and .cmd)
+Echo.command, Echo.bat   the two files to double-click (Mac, Windows); both call scripts/echo.py
+scripts/             echo.py, the one launcher: setup, start, set-password, accounts, backup, health, check-backup, restore
 tests/               integration/ and unit/
 docs/                architecture, integrations, decisions, runbooks, the update log
 data/                the database (created on first start, not tracked)
@@ -221,12 +235,22 @@ agents/, audit/, infrastructure/, models/, orchestrator/, projects/, sandbox/
 | --- | --- |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Layers, data, APIs, extension points |
 | [docs/architecture/voice.md](docs/architecture/voice.md) | Voice meetings, the coordinator, consent, performance and limits |
+| [docs/specs/employees-and-harness.md](docs/specs/employees-and-harness.md) | Identity, lifecycle, harness, instruction hierarchy, historical agents |
+| [docs/specs/routing-and-calls.md](docs/specs/routing-and-calls.md) | Routing rules, speaking floor, three channels, voice providers, LiveKit evaluation |
+| [docs/specs/execution-and-scheduling.md](docs/specs/execution-and-scheduling.md) | Jobs, leases, delegation, scheduler, provider adapters |
+| [docs/specs/models-and-devices.md](docs/specs/models-and-devices.md) | Model registry, computing resources, pairing and the device bridge |
+| [docs/specs/products-and-support.md](docs/specs/products-and-support.md) | Products, monitoring, support, acknowledgments, release governance, notifications |
+| [docs/specs/security-and-data.md](docs/specs/security-and-data.md) | Permission architecture, threat model, schema and migration, API contracts |
+| [docs/runbooks/backup-recovery.md](docs/runbooks/backup-recovery.md) | Backups, restore, health, always-on |
+| [docs/design/ui-and-unslop.md](docs/design/ui-and-unslop.md) | UI guidelines, accessibility, the installable app, the Unslop review |
+| [docs/audits/2026-11-29-workforce-infrastructure-audit.md](docs/audits/2026-11-29-workforce-infrastructure-audit.md) | What was built, what was verified, findings and blockers |
 | [docs/integrations/ainanban-api-v1.md](docs/integrations/ainanban-api-v1.md) | The complete AiNanban API contract |
 | [docs/integrations/ainanban-handoff.md](docs/integrations/ainanban-handoff.md) | A short integration guide for the AiNanban developer |
 | [docs/integrations/support-mailbox.md](docs/integrations/support-mailbox.md) | Connecting the support mailbox |
 | [docs/DECISIONS.md](docs/DECISIONS.md) | Dated decisions and why |
 | [docs/changelog.json](docs/changelog.json) | The update log shown in the app |
 | [docs/runbooks](docs/runbooks) | Backup, deployment, incident response |
+| [docs/audits/2026-11-28-cross-platform-and-app-store-readiness.md](docs/audits/2026-11-28-cross-platform-and-app-store-readiness.md) | What differs between Windows and Mac, what was fixed, and what an app store release still needs |
 | [MASTERREADME.md](MASTERREADME.md) | The wider design notes and open questions |
 | [backend/README.md](backend/README.md), [frontend/README.md](frontend/README.md) | Module maps and rules per side |
 
@@ -240,7 +264,7 @@ Next, roughly in order:
 4. **Group voice**: a self-hosted audio server (LiveKit) so several people can talk, plus local speech recognition and voices.
 5. **Local models** stored on the NAS server, added to the model picker.
 6. **Describe each level and platform role**, then enforce them.
-7. **Run it on the Windows host**, including starting at boot.
+7. **Run it on the Windows host**: double-click `Echo.bat` there once, then set up starting at boot.
 
 Known limits today: no agent answers; one person per voice call; browser speech recognition quality varies, and in Chrome the audio goes to Google; only one AiNanban registration is active at a time.
 

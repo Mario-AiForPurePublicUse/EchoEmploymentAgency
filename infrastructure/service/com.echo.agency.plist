@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Keeps Echo running on a Mac, started at login and restarted if it stops. A template: nothing here is installed by Echo.
+     Replace /PATH/TO/Echo-Employment-Agency with the real folder, copy this file to ~/Library/LaunchAgents/, then run:
+       launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.echo.agency.plist
+     To stop it:  launchctl bootout gui/$(id -u) ~/Library/LaunchAgents/com.echo.agency.plist -->
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>com.echo.agency</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/usr/bin/env</string><string>python3</string>
+    <string>/PATH/TO/Echo-Employment-Agency/scripts/echo.py</string>
+    <string>start</string><string>--host</string><string>tailscale</string>
+  </array>
+  <key>WorkingDirectory</key><string>/PATH/TO/Echo-Employment-Agency</string>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>StandardOutPath</key><string>/PATH/TO/Echo-Employment-Agency/data/echo.log</string>
+  <key>StandardErrorPath</key><string>/PATH/TO/Echo-Employment-Agency/data/echo.log</string>
+</dict>
+</plist>

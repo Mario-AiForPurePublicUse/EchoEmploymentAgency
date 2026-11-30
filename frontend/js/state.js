@@ -2,10 +2,11 @@ import { api } from "./api.js";
 import { esc } from "./util.js";
 
 /* Who is signed in, who is in the organization, and whether anything answers for the project manager. */
-export const S = { people: [], byId: new Map(), me: "", manager: "", board: "", user: null, vocab: {}, managerStatus: { connected: false, note: "" } };
+export const S = { people: [], byId: new Map(), me: "", manager: "", board: "", user: null, vocab: {}, managerStatus: { connected: false, note: "" }, products: [] };
 
 export async function loadPeople() {
-  const [r, status] = await Promise.all([api("/people"), api("/manager")]);
+  const [r, status, products] = await Promise.all([api("/people"), api("/manager"), api("/products").catch(() => ({ items: [] }))]);
+  S.products = products.items;      // the products this account may open: each gets its own tab
   S.people = r.items;
   S.byId = new Map(r.items.map(p => [p.id, p]));
   S.me = r.me;
@@ -22,6 +23,8 @@ export const can = capability => !!S.user?.can.includes(capability);
 export const person = id => S.byId.get(id);
 export const nameOf = id => (id === S.me ? "You" : person(id)?.name ?? id);
 export const fullName = id => person(id)?.name ?? id;
+/* A draft, suspended or retired employee cannot be put in a conversation or a call, so the pickers do not offer them. */
+export const inConversations = p => p.origin !== "external" && (p.kind === "human" || ["approved", "active", "paused", "maintenance"].includes(p.lifecycle));
 export const agentList = () => S.people.filter(p => p.kind === "agent" && p.origin !== "external");
 
 function initials(name) {

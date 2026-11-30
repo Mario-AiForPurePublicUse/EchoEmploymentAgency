@@ -9,8 +9,8 @@ Support screen. A reply that failed because the provider was too busy, or becaus
 One that may already have gone out (a timeout) or that will not pass by itself (a wrong mailbox, refused credentials) waits for a person.
 One email that cannot be read is skipped and written down, so a single bad message cannot hold up the rest of the mailbox.
 
-It starts with the server (ECHO_WORKER=0 turns it off, ECHO_WORKER_SECONDS sets the interval). On Windows, run the server as a
-service or a startup task to have it run without anyone signed in; see docs/integrations/support-mailbox.md.
+It starts with the server (ECHO_WORKER=0 turns it off, ECHO_WORKER_SECONDS sets the interval). On Windows or a Mac, run the server as a
+startup task to have it run without anyone signed in; see docs/integrations/support-mailbox.md.
 """
 import threading
 
@@ -18,7 +18,8 @@ from app.connectors import mail
 from app.core import config, meta
 from app.core.util import now
 from app.db.session import connect
-from app.services import activity_service, meeting_service, ticket_service
+from app import ops
+from app.services import ack_service, activity_service, job_service, meeting_service, notification_service, resource_service, ticket_service
 
 
 def _read_mail(con, connector, result: dict, problems: list) -> None:
@@ -44,6 +45,13 @@ def _read_mail(con, connector, result: dict, problems: list) -> None:
         problems.append(f"{len(skipped)} email{'s' if len(skipped) != 1 else ''} could not be read and {'were' if len(skipped) != 1 else 'was'} skipped: {'; '.join(skipped)}")
 
 
+def _backup(con) -> None:
+    if ops.backup_due(con):
+        con.commit()                                        # the copy reads the file, so what this cycle wrote must already be in it
+        ops.backup()
+        meta.put(con, "backup.last", now())
+
+
 def run_once(connector=None) -> dict:
     """One cycle. Returns what happened, and records it for the Support screen."""
     result = {"at": now(), "mailbox": "", "created": 0, "replied": 0, "duplicates": 0, "sent": 0, "purged": 0, "error": ""}
@@ -66,6 +74,15 @@ def run_once(connector=None) -> dict:
             result["sent"] = ticket_service.send_approved(con, connector if state["connected"] else None, email=state["connected"])
         except Exception as err:
             problems.append(f"[sending] {type(err).__name__}: {err}")
+        for label, step in (("acknowledgments", lambda: (ack_service.recover_stuck(con), ack_service.send_prepared(con, connector if state["connected"] else None))),
+                            ("jobs", lambda: (job_service.reap(con), resource_service.sweep_stale(con))),
+                            ("deadlines", lambda: notification_service.sweep_deadlines(con)),
+                            ("backup", lambda: _backup(con)),
+                            ("alerts", lambda: ops.alert(con, ops.health(con, state)))):
+            try:                                            # each step on its own: one failing never stops the others
+                step()
+            except Exception as err:
+                problems.append(f"[{label}] {type(err).__name__}: {err}")
         result["error"] = "; ".join(problems)
         meta.put(con, "worker.last_run", result["at"])
         meta.put(con, "worker.last_error", result["error"])

@@ -140,13 +140,16 @@ def add_segment(con: sqlite3.Connection, mid: int, me: str, text: str, source: s
     turn = c.turn
     if stored:
         con.execute("INSERT INTO transcript_segments(meeting_id,person_id,at,text,source,turn) VALUES(?,?,?,?,?,?)", (mid, me, now(), text, source, turn))
-    wake = []
+    wake, clarify = [], None
     if _human(con, me):
         for a in c.hear(me, text, human=True):
             if a["do"] == "wake":
                 wake.append(a["agent"])
                 intelligence.get_backend().on_meeting_event(con, view(con, row), {"type": "wake", "agent": a["agent"], "reason": a["reason"], "turn": a["turn"], "text": text, "by": me})
-    return {"stored": stored, "transcript": state, "turn": c.turn, "woke": wake}
+            elif a["do"] == "clarify":                  # a name that fits more than one person: nobody is woken, and the room is told to ask who was meant
+                clarify = {"candidates": a["candidates"], "reason": a["reason"]}
+                _emit(mid, [a], con)
+    return {"stored": stored, "transcript": state, "turn": c.turn, "woke": wake, "clarify": clarify}
 
 
 def segments(con: sqlite3.Connection, mid: int, me: str, after: int = 0, limit: int = 200) -> dict:
@@ -162,18 +165,43 @@ def segments(con: sqlite3.Connection, mid: int, me: str, after: int = 0, limit: 
 # --- the coordinator in a live meeting ----------------------------------------------------------------------------
 
 def _coordinator(con: sqlite3.Connection, row: sqlite3.Row) -> coord.Coordinator:
-    agents = []
-    for r in con.execute("""SELECT cp.person_id, cp.state, cp.muted, p.name FROM call_participants cp JOIN people p ON p.id=cp.person_id
-                            WHERE cp.call_id=? AND p.kind='agent' AND p.origin='internal'""", (row["call_id"],)):
-        agents.append(coord.Agent(r["person_id"], r["name"], coordinator=r["person_id"] == config.MANAGER, connected=r["state"] == "joined", muted=bool(r["muted"])))
+    """The coordinator for a live meeting, kept in step with the call: who is in it, what each may do, and the ways each can be called (name, aliases, job title),
+    which are the same ones typed messages use. Someone who left or lost access mid-speech is cut off here."""
+    from app.services import routing_service
+    agents, humans = [], []
+    for r in con.execute("""SELECT cp.person_id, cp.state, cp.muted, p.name, p.kind, p.job_title, e.aliases, e.lifecycle FROM call_participants cp JOIN people p ON p.id=cp.person_id
+                            LEFT JOIN employees e ON e.person_id=cp.person_id WHERE cp.call_id=? AND p.origin='internal'""", (row["call_id"],)):
+        if r["kind"] == "human":
+            humans.append(routing_service.router.Entry(r["person_id"], routing_service.names_for({"name": r["name"], "kind": "human", "job_title": r["job_title"]}, None), "human"))
+            continue
+        perm = routing_service.permissions(con, f"call:{row['call_id']}", r["person_id"])
+        present = r["lifecycle"] in policy.PRESENT_STATES
+        agents.append(coord.Agent(r["person_id"], r["name"], coordinator=r["person_id"] == config.MANAGER, connected=r["state"] == "joined" and present, muted=bool(r["muted"]),
+                                  aliases=tuple(json.loads(r["aliases"] or "[]")) + ((r["job_title"],) if r["job_title"] else ()), may_speak=perm["speak"], may_act=perm["act"],
+                                  revoked=perm["revoked"] or not present))
     c = COORDINATORS.get(row["id"])
     if c is None:
         c = COORDINATORS[row["id"]] = coord.Coordinator(agents)
     else:
         for a in agents:                       # people may have been invited or may have left since the coordinator was made
             known = c.agents.setdefault(a.id, a)
-            known.connected, known.muted = a.connected, a.muted
+            if known.connected and not a.connected:
+                _emit(row["id"], c.disconnect(a.id), con)          # whatever it was saying stops, and the floor is free
+            elif not known.connected and a.connected:
+                c.reconnect(a.id)
+            known.muted, known.aliases = a.muted, a.aliases
+            known.may_speak, known.may_act = a.may_speak, a.may_act
+            if a.revoked and not known.revoked:
+                _emit(row["id"], c.revoke(a.id), con)
+    c.humans = humans
     return c
+
+
+def revoke_everywhere(con: sqlite3.Connection, person: str) -> None:
+    """An employee lost access (suspended, retired): cut them off in every live meeting at once, so nothing they were saying is heard and late audio is refused."""
+    for mid, c in COORDINATORS.items():
+        if person in c.agents:
+            _emit(mid, c.revoke(person), con)
 
 
 def state(con: sqlite3.Connection, mid: int, me: str) -> dict:
@@ -181,6 +209,7 @@ def state(con: sqlite3.Connection, mid: int, me: str) -> dict:
     row = _row(con, mid)
     _see(con, row, me)
     c = _coordinator(con, row)
+    _emit(mid, c.tick(), con)                   # a speaker who has gone past the speaking lease loses the floor, and an answer that waited too long is dropped
     consents = {r["person_id"]: bool(r["transcript"]) for r in con.execute("SELECT person_id, transcript FROM meeting_consent WHERE meeting_id=?", (mid,))}
     people = []
     for r in con.execute("""SELECT cp.person_id, cp.state, cp.muted, p.kind, p.origin FROM call_participants cp JOIN people p ON p.id=cp.person_id WHERE cp.call_id=? ORDER BY cp.rowid""", (row["call_id"],)):
@@ -234,6 +263,8 @@ def human_speaking(con: sqlite3.Connection, mid: int, me: str) -> dict:
 def _emit(mid: int, actions: list[dict], con: sqlite3.Connection | None = None) -> None:
     out = EVENTS.setdefault(mid, [])
     for a in actions:
+        if a["do"] == "clarify":
+            out.append({"id": len(out) + 1, "type": "clarify", "candidates": a["candidates"], "reason": a["reason"]})
         if a["do"] in ("speak", "cancel"):
             ev = {"id": len(out) + 1, "type": a["do"], "agent": a["agent"], "token": a.get("token"), "turn": a.get("turn"), "text": a.get("text", "")}
             if a["do"] == "speak" and con is not None:

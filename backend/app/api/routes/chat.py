@@ -5,7 +5,7 @@ from app.api.deps import current_user, idempotency_key
 from app.core import idempotency
 from app.db.session import connect
 from app.schemas.chat import ArchiveIn, GroupIn, MessageIn, PersonRef
-from app.services import call_service, chat_service, meeting_service, thinking_service
+from app.services import call_service, chat_service, meeting_service, routing_service, thinking_service
 
 router = APIRouter()
 
@@ -52,13 +52,16 @@ def post_message(cid: str, body: MessageIn, request: Request, user: dict = Depen
 
         def send() -> dict:
             message = chat_service.post(con, cid, me, body.text)
+            live = con.execute("SELECT m.id FROM meetings m WHERE m.call_id=? AND m.ended_at IS NULL", (int(cid.split(":")[1]),)).fetchone() if cid.startswith("call:") else None
+            if live:                                      # words typed in a live call are routed by the meeting's coordinator, the same one that hears speech, so typed and spoken agree
+                seg = meeting_service.add_segment(con, live["id"], me, body.text, "speech", store=False)
+                routed = {"kind": "clarify" if seg["clarify"] else "deliver" if seg["woke"] else "none", "to": seg["woke"], "candidates": (seg["clarify"] or {}).get("candidates", []),
+                          "reason": (seg["clarify"] or {}).get("reason", "Routed by the meeting's coordinator.")}
+            else:
+                routed = routing_service.route_message(con, cid, me, body.text)       # only the addressed employee receives it
             backend = intelligence.get_backend()
-            backend.on_message(con, cid, message)
-            if cid.startswith("call:"):                   # words typed in a call's chat are heard by the meeting's agents too
-                row = con.execute("SELECT m.id FROM meetings m WHERE m.call_id=? AND m.ended_at IS NULL", (int(cid.split(":")[1]),)).fetchone()
-                if row:
-                    meeting_service.add_segment(con, row["id"], me, body.text, "speech", store=False)
-            return {**message, "delivery": backend.status()}
+            backend.on_message(con, cid, {**message, "to": routed["to"]})
+            return {**message, "delivery": backend.status(), "routing": {k: routed[k] for k in ("kind", "to", "reason", "candidates")}}
 
         return idempotency.run_once(con, idempotency_key(request), f"message:{cid}", send)
 

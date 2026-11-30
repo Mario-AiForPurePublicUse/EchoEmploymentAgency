@@ -1,6 +1,6 @@
 """Echo Employment Agency: the organization and communications interface for Krish and Claude Krish.
 
-It runs the same on macOS and Windows. Start it with scripts/start.sh (macOS) or scripts\\start.cmd (Windows).
+It runs the same on macOS and Windows. Start it by double-clicking Echo.command (macOS) or Echo.bat (Windows).
 
 Layers, each in its own place:
   authentication   core/auth.py, services/account_service.py, api/routes/session.py
@@ -17,15 +17,16 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from app.api.routes import announcements, approvals, assistants, autopilot, calls, changelog, ext_v1, meetings, chat, health, home, memory, models, people, session, support, tasks, usage
+from app.api.routes import (admin, announcements, approvals, assistants, autopilot, calls, changelog, device_bridge, employees, ext_v1, knowledge, meetings, chat, health, home, memory, models,
+                            notifications, people, products, projects, registry, session, support, tasks, usage)
 from app.core import auth, config
 from app.core import policy
-from app.core.errors import Conflict, ExtError, Forbidden, Invalid, NotFound
+from app.core.errors import Conflict, ExtError, Failure, Forbidden, Invalid, NotFound
 from app.db.session import connect, init_db
 
 # Windows takes file types from its registry, where .js is sometimes plain text. A browser refuses to run a
 # script module that arrives as plain text, so the types the front end needs are fixed here.
-for _suffix, _type in ((".js", "text/javascript"), (".css", "text/css"), (".json", "application/json"), (".html", "text/html")):
+for _suffix, _type in ((".js", "text/javascript"), (".css", "text/css"), (".json", "application/json"), (".html", "text/html"), (".webmanifest", "application/manifest+json"), (".png", "image/png")):
     mimetypes.add_type(_type, _suffix)
 
 
@@ -47,13 +48,16 @@ async def lifespan(_app: FastAPI):
 
 app = FastAPI(title="Echo Employment Agency", lifespan=lifespan)
 
-for module in (health, session, people, chat, calls, announcements, autopilot, usage, assistants, support, meetings, tasks, approvals, memory, home, models, changelog):
+for module in (health, session, people, chat, calls, announcements, autopilot, usage, assistants, support, meetings, tasks, approvals, memory, home, models, changelog,
+               employees, registry, products, notifications, knowledge, projects, admin):
     app.include_router(module.router, prefix="/api")
 app.include_router(ext_v1.router, prefix="/api")          # the AiNanban API has its own token authentication and its own error envelope
+app.include_router(device_bridge.router, prefix="/api")   # the device bridge has its own credential: a bearer token for one approved device
 
 # What anyone may ask for without signing in: the sign-in itself, and whether the server is up.
-OPEN_PATHS = ("/api/session", "/api/login", "/api/logout", "/api/health")
+OPEN_PATHS = ("/api/session", "/api/login", "/api/logout", "/api/health", "/api/version")
 EXT_PREFIX = "/api/ext/v1/"        # the assistant API: bearer tokens, not the browser cookie
+DEVICE_PREFIX = "/api/device/v1/"  # the device bridge: a device credential, not the browser cookie
 
 
 def _answer(status: int, message: str) -> JSONResponse:
@@ -78,6 +82,12 @@ async def _conflict(_request: Request, exc: Conflict):
 @app.exception_handler(Forbidden)
 async def _forbidden(_request: Request, exc: Forbidden):
     return _answer(403, str(exc))
+
+
+@app.exception_handler(Failure)
+async def _failure(_request: Request, exc: Failure):
+    """A failure keeps where it happened and its code, so a screen or a device can show the real cause and never a generic one."""
+    return JSONResponse({"detail": exc.detail, "stage": exc.stage, "code": exc.code}, status_code=exc.status)
 
 
 def _ext_answer(status: int, code: str, message: str, **extra) -> JSONResponse:
@@ -128,7 +138,7 @@ async def sign_in_gate(request: Request, call_next):
     The page and its scripts are only the shell, so they are open. Everything they show comes through the API."""
     path = request.url.path
     request.state.user = None
-    if path.startswith("/api/") and not path.startswith(EXT_PREFIX):
+    if path.startswith("/api/") and not path.startswith(EXT_PREFIX) and not path.startswith(DEVICE_PREFIX):
         with connect() as con:
             request.state.user = auth.user_for_token(con, request.cookies.get(auth.COOKIE))
         if request.state.user is None and path not in OPEN_PATHS:

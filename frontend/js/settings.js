@@ -11,7 +11,7 @@ const row = (label, value) => `<dt>${esc(label)}</dt><dd>${value}</dd>`;
 export async function mount(host) {
   const manager = person(S.manager);
   host.innerHTML = `<section class="settings"><div class="th"><h1>Settings</h1></div>
-    <nav class="toc" aria-label="On this page"><a href="#s-account">Account</a><a href="#s-sessions">Sessions</a><a href="#s-permissions">Permissions</a><a href="#s-intelligence">Intelligence</a><a href="#s-preferences">Preferences</a><a href="#s-logs">Logs</a></nav>
+    <nav class="toc" aria-label="On this page"><a href="#s-account">Account</a><a href="#s-sessions">Sessions</a><a href="#s-permissions">Permissions</a><a href="#s-intelligence">Intelligence</a><a href="#s-preferences">Preferences</a><a href="#s-notifications">Notifications</a><a href="#s-logs">Logs</a></nav>
     <div id="settingsBody">${skeleton()}</div></section>`;
   host.querySelector(".toc").onclick = e => {
     const a = e.target.closest("a");
@@ -20,11 +20,11 @@ export async function mount(host) {
     host.querySelector(a.getAttribute("href"))?.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start" });
   };
 
-  let sessions = [], models = [];
+  let sessions = [], models = [], nprefs = { muted_kinds: [], min_urgency: "low", quiet_start: "", quiet_end: "" };
   const logs = { tab: "activity", items: [], decisions: [], done: false };
 
   async function load() {
-    [sessions, models] = await Promise.all([api("/sessions").then(r => r.items), api("/models").then(r => r.items)]);
+    [sessions, models, nprefs] = await Promise.all([api("/sessions").then(r => r.items), api("/models").then(r => r.items), api("/notifications/prefs")]);
     const [a, d] = await Promise.all([api("/activity?limit=20"), api("/decisions?limit=20")]);
     logs.items = a.items; logs.decisions = d.items; logs.done = a.items.length < 20;
     draw();
@@ -69,6 +69,13 @@ export async function mount(host) {
         <option value="0" ${u.preferences.enter_sends ? "" : "selected"}>Command or Control+Enter sends, Enter starts a new line</option></select></label>
       <p class="sub">Light and dark appearance follow your computer's setting.</p></section>
 
+    <section class="ucard" id="s-notifications"><h2>Notifications</h2><p class="sub">What reaches the bell. Each event is delivered once. A product can have its own settings on its Settings tab.</p>
+      <label class="field">Lowest urgency to show<select id="nUrg">${["low", "normal", "high"].map(x => `<option ${x === nprefs.min_urgency ? "selected" : ""}>${x}</option>`).join("")}</select></label>
+      <div class="two"><label class="field">Quiet hours start (UTC)<input id="nQs" value="${esc(nprefs.quiet_start)}" placeholder="22:00" maxlength="5"></label><label class="field">Quiet hours end (UTC)<input id="nQe" value="${esc(nprefs.quiet_end)}" placeholder="07:00" maxlength="5"></label></div>
+      <p class="sub">During quiet hours routine notifications are kept but not counted. Urgent ones still come through.</p>
+      <div class="field"><label>Turn off these kinds</label><span class="checks" id="nKinds">${Object.entries(S.vocab.notification_kinds || {}).map(([k, l]) => `<label class="chk"><input type="checkbox" value="${esc(k)}" ${nprefs.muted_kinds.includes(k) ? "checked" : ""}> ${esc(l)}</label>`).join("")}</span></div>
+      <div class="acts"><button class="btn quiet" id="nSave" type="button">Save Notification Settings</button></div></section>
+
     <section class="ucard" id="s-logs"><h2>Logs</h2><p class="sub">Written by the program and never changed or removed.</p>
       <div class="seg" role="group" aria-label="Which log"><button type="button" data-log="activity" aria-pressed="${logs.tab === "activity"}">Activity</button><button type="button" data-log="decisions" aria-pressed="${logs.tab === "decisions"}">Decisions</button></div>
       <ul class="feed logs">${(logs.tab === "activity" ? logs.items.map(a => `<li><span class="what">${esc(a.text)}</span><span class="when">${esc(dateTime(a.at))}</span></li>`)
@@ -95,6 +102,12 @@ export async function mount(host) {
     };
 
     const prefs = async body => { try { const r = await api("/preferences", { method: "PUT", body }); S.user = r.user; toast("Saved."); } catch (err) { toast(err.message); } };
+    $("#nSave", host).onclick = async () => {
+      try {
+        await api("/notifications/prefs", { method: "PUT", body: { product_id: null, min_urgency: $("#nUrg", host).value, quiet_start: $("#nQs", host).value.trim(), quiet_end: $("#nQe", host).value.trim(), muted_kinds: $$("#nKinds input:checked", host).map(i => i.value) } });
+        toast("Saved.");
+      } catch (err) { toast(err.message); }
+    };
     $("#pTheme", host).onchange = e => setAppearance(e.target.value);
     $("#pDays", host).onchange = e => prefs({ session_days: Number(e.target.value) });
     $("#pEnter", host).onchange = e => prefs({ enter_sends: e.target.value === "1" });

@@ -1,4 +1,4 @@
-# Echo Employment Agency backend. Install into .venv with scripts/setup.sh
+# Echo Employment Agency backend. Install into .venv with Echo.command setup (Windows: Echo.bat setup)
 fastapi>=0.115,<1
 uvicorn>=0.30,<1
 httpx>=0.27,<1   # tests only (fastapi.testclient)

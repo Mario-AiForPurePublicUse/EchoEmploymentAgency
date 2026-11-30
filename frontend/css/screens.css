@@ -191,3 +191,37 @@
 @media (max-width:900px){.supportgrid{grid-template-columns:minmax(0,1fr)}.supportgrid.showing .rooms{display:none}.supportgrid:not(.showing) .rmain{display:none}.support{padding:20px 14px 28px}}
 .trow .who{overflow:hidden;min-width:0;flex:1}
 .trow .when{margin-left:8px;align-self:flex-start;white-space:nowrap}
+
+
+/* ---- version 4: product workspaces, administration, the employee wizard, notifications, the installable app -------------------------- */
+.skip{position:absolute;left:-9999px;top:8px;z-index:60;background:var(--accent);color:var(--accent-ink);padding:8px 12px;border-radius:var(--r-control)}
+.skip:focus{left:8px}
+.offline{position:sticky;top:0;z-index:50;background:color-mix(in srgb,var(--blocked) 14%,var(--card));color:var(--ink);padding:9px 16px;font:500 0.8438rem var(--font);border-bottom:1px solid var(--blocked);grid-column:1/-1}
+.product .th,.admin .th{align-items:flex-start}
+.product .th .av{flex:none}
+.chips{display:flex;gap:6px;flex-wrap:wrap;margin-left:auto}
+.tablewrap{overflow-x:auto}
+.checks{display:flex;flex-wrap:wrap;gap:6px 16px}
+.chk{display:inline-flex;gap:6px;align-items:center;font:400 0.875rem var(--font)}
+.field.row{flex-direction:row;align-items:center;gap:8px}
+.tplbody{white-space:pre-wrap;font:400 0.8125rem var(--font);color:var(--ink2);margin:6px 0}
+.codebox{background:var(--sunken);border-radius:var(--r-control);padding:12px 14px;font-size:1.25rem;letter-spacing:.06em;text-align:center}
+.btn.danger{background:var(--blocked);color:#fff}
+.btn.danger:hover{filter:brightness(1.08)}
+.pc.wide{width:min(720px,100%)}
+.bell{position:relative}
+.bell .badge{position:absolute;top:-4px;right:-4px}
+.bell .badge:empty{display:none}
+.nlist{list-style:none;margin:0;padding:0}
+.nlist li{border-bottom:1px solid var(--line)}
+.nlist a{display:block;padding:12px 4px;color:var(--ink);text-decoration:none}
+.nlist a span{display:block;color:var(--ink2);font-size:0.8438rem;margin-top:2px}
+.nlist a small{display:block;color:var(--ink2);margin-top:3px}
+.nlist li.unread a b::before{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--accent);margin-right:8px}
+.nlist a:hover{background:color-mix(in srgb,var(--ink) 4%,transparent)}
+.admin .seg,.product .seg{flex-wrap:wrap}
+@media (max-width:720px){.product,.admin{padding:18px 14px 40px}.htable th:nth-child(n+4),.htable td:nth-child(n+4){white-space:normal}}
+.product .th{flex-wrap:wrap}
+@media (max-width:560px){.chips{margin-left:0}.facts.wide{grid-template-columns:1fr;gap:2px 0}.facts.wide dt{margin-top:8px}}
+.tdet .thead{flex-wrap:wrap;row-gap:10px}
+.tdet .thead .grow{flex:1 1 100%;min-width:0}
